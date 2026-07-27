@@ -1,46 +1,95 @@
-import {
-  Drawer,
-  DrawerContentScrollView,
-  DrawerItem,
-  DrawerToggleButton,
-} from "expo-router/drawer";
+import { Drawer, DrawerItem, DrawerToggleButton } from "expo-router/drawer";
 import { useColorScheme } from "nativewind";
 import { Colors } from "../../constants/Colors";
-import { View, Image, TouchableOpacity } from "react-native";
+import {
+  View,
+  Image,
+  TouchableOpacity,
+  Modal,
+  TextInput,
+  ScrollView,
+} from "react-native";
 import { useProfileStore } from "../../store/useProfileStore";
+import { useChatStore } from "../../store/useChatStore";
 import { Ionicons } from "@expo/vector-icons";
 import { useNavigation } from "expo-router";
+import { useState, useEffect } from "react";
 import { Txt } from "../../components/common/Typography";
 import { toast } from "@/utils/toast";
+import { aiService } from "../../services/ai.service";
+import { documentDirectory } from "expo-file-system/legacy";
+import BottomModal from "../../components/ui/BottomModal";
+import { useModelStore } from "../../store/useModelStore";
+import { usePersonalizationStore } from "../../store/usePersonalizationStore";
+
 
 function CustomDrawerContent(props: any) {
   const { colorScheme } = useColorScheme();
   const colors = Colors[colorScheme ?? "light"];
-  const { profile } = useProfileStore();
+  const profile = useProfileStore((state) => state?.profile);
 
-  // Example recent chats
+  const {
+    sessions,
+    activeSessionId,
+    switchSession,
+    deleteSession,
+    pinSession,
+    renameSession,
+    createSession,
+  } = useChatStore((state) => state || {});
+  const activeModelId = useModelStore((state) => state?.activeModelId);
+
+  useEffect(() => {
+    const autoLoadModel = async () => {
+      if (activeModelId && !aiService.isLoaded) {
+        try {
+          console.log("[AutoLoad] Initializing model on startup...");
+          const fileUri = `${documentDirectory}${activeModelId}.gguf`;
+          useModelStore.getState().setIsModelLoaded(false);
+          await aiService.loadModel(fileUri);
+          useModelStore.getState().setIsModelLoaded(true);
+        } catch (e) {
+          console.error("Auto load failed", e);
+          useModelStore.getState().setIsModelLoaded(false);
+        }
+      }
+    };
+    autoLoadModel();
+  }, [activeModelId]);
+
+  const [renameId, setRenameId] = useState<string | null>(null);
+  const [renameText, setRenameText] = useState("");
+  const [optionsSession, setOptionsSession] = useState<any>(null);
+
+  const [isSearchModalVisible, setIsSearchModalVisible] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+
+  const searchedSessions = searchQuery.trim() === "" ? [] : sessions.filter(
+    (s) => s.title.toLowerCase().includes(searchQuery.toLowerCase()) || s.messages.some(m => m.content.toLowerCase().includes(searchQuery.toLowerCase()))
+  );
+
+  const pinnedSessions = sessions.filter((s) => s.pinned);
+  const recentSessions = sessions.filter((s) => !s.pinned);
+
+  const handleLongPress = (session: any) => {
+    setOptionsSession(session);
+  };
   return (
     <View className="flex-1 bg-base-100">
-      <DrawerContentScrollView
-        {...props}
-        contentContainerStyle={{ paddingTop: 0, paddingBottom: 80 }}
-      >
+      <View className="flex-1">
         {/* Top Bar with ShivAi Title & Action Icons */}
         <View className="flex-row items-center justify-between px-5 pt-14 pb-4">
           <Txt variant="3xl" weight="black" className="tracking-wide">
             ShivAi
           </Txt>
           <View className="flex-row items-center space-x-2 gap-2">
-            <TouchableOpacity className="w-10 h-10 rounded-full bg-base-200 items-center justify-center">
+            <TouchableOpacity
+              className="w-10 h-10 rounded-full bg-base-200 items-center justify-center"
+              onPress={() => setIsSearchModalVisible(true)}
+            >
               <Ionicons name="search" size={20} color={colors.baseContent} />
             </TouchableOpacity>
-            <TouchableOpacity className="w-10 h-10 rounded-full bg-base-200 items-center justify-center">
-              <Ionicons
-                name="ellipsis-vertical"
-                size={20}
-                color={colors.baseContent}
-              />
-            </TouchableOpacity>
+            
           </View>
         </View>
 
@@ -51,6 +100,19 @@ function CustomDrawerContent(props: any) {
             if (options.drawerItemStyle?.display === "none") return null;
 
             const focused = i === props.state.index;
+            
+            const getIconName = (routeName: string) => {
+              switch (routeName) {
+                case "index": return "chatbubbles-outline";
+                case "models": return "cube-outline";
+                case "documents": return "document-text-outline";
+                case "prompts": return "library-outline";
+                case "personalization": return "options-outline";
+                case "profile": return "person-outline";
+                default: return "chatbubble-outline";
+              }
+            };
+
             return (
               <DrawerItem
                 key={route.key}
@@ -68,7 +130,7 @@ function CustomDrawerContent(props: any) {
                 )}
                 icon={() => (
                   <Ionicons
-                    name={options.customIcon || "chatbubble-outline"}
+                    name={getIconName(route.name)}
                     size={22}
                     color={focused ? colors.primary : colors.baseContent}
                   />
@@ -88,59 +150,215 @@ function CustomDrawerContent(props: any) {
           })}
         </View>
 
-        {/* Pinned Section */}
-        <View className="px-5 mt-6 mb-2">
-          <Txt variant="sm" weight="semibold" className="text-secondary">
-            Pinned
+        <ScrollView
+          className="flex-1"
+          contentContainerStyle={{ paddingBottom: 80 }}
+          showsVerticalScrollIndicator={false}
+        >
+          {/* Pinned Section */}
+          {pinnedSessions.length > 0 && (
+            <>
+              <View className="px-5 mt-6 mb-2">
+                <Txt variant="sm" weight="semibold" className="text-secondary">
+                  Pinned
+                </Txt>
+              </View>
+              {pinnedSessions.map((session) => {
+                const isSelected = activeSessionId === session.id;
+                return (
+                  <TouchableOpacity
+                    key={session.id}
+                    className={`flex-row items-center px-5 py-3 mx-2 rounded-xl ${isSelected ? "bg-base-200" : ""}`}
+                    onPress={() => {
+                      switchSession(session.id);
+                      props.navigation.navigate("index");
+                    }}
+                    onLongPress={() => handleLongPress(session)}
+                  >
+                    <Ionicons
+                      name="chatbubble-outline"
+                      size={20}
+                      color={colors.baseContent}
+                    />
+                    <Txt
+                      variant="md"
+                      weight={isSelected ? "semibold" : "medium"}
+                      className="ml-3 flex-1"
+                      numberOfLines={1}
+                    >
+                      {session.title}
+                    </Txt>
+                  </TouchableOpacity>
+                );
+              })}
+            </>
+          )}
+
+          {/* Recents Section */}
+          {recentSessions.length > 0 && (
+            <>
+              <View className="px-5 mt-5 mb-2">
+                <Txt variant="sm" weight="semibold" className="text-secondary">
+                  Recents
+                </Txt>
+              </View>
+              {recentSessions.map((session) => {
+                const isSelected = activeSessionId === session.id;
+                return (
+                  <TouchableOpacity
+                    key={session.id}
+                    className={`flex-row items-center px-5 py-3 mx-2 rounded-xl ${isSelected ? "bg-base-200" : ""}`}
+                    onPress={() => {
+                      switchSession(session.id);
+                      props.navigation.navigate("index");
+                    }}
+                    onLongPress={() => handleLongPress(session)}
+                  >
+                    <Txt
+                      variant="md"
+                      weight={isSelected ? "semibold" : "normal"}
+                      className="flex-1"
+                      numberOfLines={1}
+                    >
+                      {session.title}
+                    </Txt>
+                  </TouchableOpacity>
+                );
+              })}
+            </>
+          )}
+        </ScrollView>
+      </View>
+
+      {/* Options Modal */}
+      <BottomModal
+        isOpen={!!optionsSession}
+        onClose={() => setOptionsSession(null)}
+        heightPercent={0.4}
+      >
+        <View className="flex-row justify-between items-center mb-6">
+          <Txt
+            variant="xl"
+            weight="bold"
+            numberOfLines={1}
+            className="flex-1 mr-4"
+          >
+            {optionsSession?.title}
           </Txt>
+          <TouchableOpacity onPress={() => setOptionsSession(null)}>
+            <Ionicons name="close" size={24} color={colors.baseContent} />
+          </TouchableOpacity>
         </View>
+
         <TouchableOpacity
-          className="flex-row items-center px-5 py-3"
-          onPress={() => props.navigation.navigate("index")}
+          className="flex-row items-center p-4 mb-3 bg-base-200 rounded-xl"
+          onPress={() => {
+            if (optionsSession) {
+              pinSession(optionsSession.id, !optionsSession.pinned);
+              setOptionsSession(null);
+            }
+          }}
         >
           <Ionicons
-            name="chatbubble-outline"
-            size={20}
+            name={optionsSession?.pinned ? "pin-outline" : "pin"}
+            size={22}
             color={colors.baseContent}
+            style={{ marginRight: 12 }}
           />
-          <Txt variant="md" weight="medium" className="ml-3">
-            General Chat
+          <Txt variant="md" weight="semibold">
+            {optionsSession?.pinned ? "Unpin Chat" : "Pin Chat"}
           </Txt>
         </TouchableOpacity>
 
-        {/* Recents Section */}
-        <View className="px-5 mt-5 mb-2">
-          <Txt variant="sm" weight="semibold" className="text-secondary">
-            Recents
+        <TouchableOpacity
+          className="flex-row items-center p-4 mb-3 bg-base-200 rounded-xl"
+          onPress={() => {
+            if (optionsSession) {
+              setRenameText(optionsSession.title);
+              setRenameId(optionsSession.id);
+              setOptionsSession(null);
+            }
+          }}
+        >
+          <Ionicons
+            name="create-outline"
+            size={22}
+            color={colors.baseContent}
+            style={{ marginRight: 12 }}
+          />
+          <Txt variant="md" weight="semibold">
+            Rename
           </Txt>
-        </View>
+        </TouchableOpacity>
 
-        {/* {sampleRecents.map((item, index) => {
-          const isSelected = index === 0;
-          return (
-            <TouchableOpacity
-              key={index}
-              className={`px-5 py-3.5 mx-2 rounded-xl ${isSelected ? 'bg-base-200' : ''}`}
-              onPress={() => props.navigation.navigate("index")}
-            >
-              <Txt
-                variant="md"
-                weight={isSelected ? "semibold" : "normal"}
-                numberOfLines={1}
+        <TouchableOpacity
+          className="flex-row items-center p-4 bg-error/10 rounded-xl border border-error/20"
+          onPress={() => {
+            if (optionsSession) {
+              deleteSession(optionsSession.id);
+              setOptionsSession(null);
+            }
+          }}
+        >
+          <Ionicons
+            name="trash-outline"
+            size={22}
+            color={colors.error}
+            style={{ marginRight: 12 }}
+          />
+          <Txt variant="md" weight="semibold" className="text-error">
+            Delete Chat
+          </Txt>
+        </TouchableOpacity>
+      </BottomModal>
+
+      {/* Rename Modal */}
+      <Modal visible={!!renameId} transparent animationType="fade">
+        <View className="flex-1 bg-black/50 items-center justify-center px-4">
+          <View className="bg-base-100 w-full p-6 rounded-2xl">
+            <Txt variant="lg" weight="bold" className="mb-4 text-base-content">
+              Rename Chat
+            </Txt>
+            <TextInput
+              className="bg-base-200 px-4 py-3 rounded-xl text-base-content mb-6"
+              value={renameText}
+              onChangeText={setRenameText}
+              autoFocus
+              selectionColor={colors.primary}
+            />
+            <View className="flex-row justify-end space-x-4 gap-4">
+              <TouchableOpacity onPress={() => setRenameId(null)}>
+                <Txt variant="md" className="text-secondary">
+                  Cancel
+                </Txt>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => {
+                  if (renameId && renameText.trim()) {
+                    renameSession(renameId, renameText.trim());
+                  }
+                  setRenameId(null);
+                }}
               >
-                {item}
-              </Txt>
-            </TouchableOpacity>
-          );
-        })} */}
-      </DrawerContentScrollView>
+                <Txt variant="md" weight="bold" className="text-primary">
+                  Save
+                </Txt>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       {/* Floating Bottom Section inside Drawer */}
       <View className="absolute bottom-5 left-4 right-4 flex-row items-center justify-between">
         {/* Primary Chat Pill Button */}
         <TouchableOpacity
           className="flex-row items-center bg-primary px-5 py-3 rounded-full shadow-md"
-          onPress={() => props.navigation.navigate("index")}
+          onPress={() => {
+            createSession();
+            toast.success("New Chat started");
+            props.navigation.navigate("index");
+          }}
         >
           <Ionicons
             name="create-outline"
@@ -171,6 +389,60 @@ function CustomDrawerContent(props: any) {
           />
         </TouchableOpacity>
       </View>
+
+      <BottomModal
+        isOpen={isSearchModalVisible}
+        onClose={() => {
+          setIsSearchModalVisible(false);
+          setSearchQuery("");
+        }}
+        heightPercent={0.7}
+      >
+        <View className="flex-row items-center justify-between mb-4">
+          <Txt variant="xl" weight="bold">Search Chats</Txt>
+          <TouchableOpacity onPress={() => setIsSearchModalVisible(false)}>
+            <Ionicons name="close" size={24} color={colors.baseContent} />
+          </TouchableOpacity>
+        </View>
+
+        <TextInput
+          placeholder="Search in recent chats..."
+          placeholderTextColor={colors.secondary}
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+          className="bg-base-200 px-4 py-3 rounded-xl mb-4 border border-base-300"
+          style={{ color: colors.baseContent }}
+          autoFocus
+        />
+
+        <ScrollView className="flex-1" showsVerticalScrollIndicator={false}>
+          {searchQuery.trim() !== "" ? (
+            searchedSessions.length > 0 ? (
+              searchedSessions.map((session) => (
+                <TouchableOpacity
+                  key={session.id}
+                  className="bg-base-200 p-3 rounded-xl mb-2 border border-base-300"
+                  onPress={() => {
+                    switchSession(session.id);
+                    setIsSearchModalVisible(false);
+                    setSearchQuery("");
+                    props.navigation.navigate("index");
+                  }}
+                >
+                  <Txt weight="bold" className="text-base-content mb-1" numberOfLines={1}>{session.title}</Txt>
+                  <Txt variant="sm" className="text-secondary" numberOfLines={2}>
+                    {session.messages[session.messages.length - 1]?.content || "No messages"}
+                  </Txt>
+                </TouchableOpacity>
+              ))
+            ) : (
+              <Txt className="text-secondary text-center mt-4">No matching chats found.</Txt>
+            )
+          ) : (
+            <Txt className="text-secondary text-center mt-4">Type to search your chats.</Txt>
+          )}
+        </ScrollView>
+      </BottomModal>
     </View>
   );
 }
@@ -185,7 +457,11 @@ const ChatHeaderLeft = () => {
       className="w-10 h-10 rounded-full items-center justify-center bg-base-200 ml-4"
       onPress={() => navigation.toggleDrawer?.()}
     >
-      <Ionicons name="reorder-two-outline" size={24} color={colors.baseContent} />
+      <Ionicons
+        name="reorder-two-outline"
+        size={24}
+        color={colors.baseContent}
+      />
     </TouchableOpacity>
   );
 };
@@ -193,20 +469,25 @@ const ChatHeaderLeft = () => {
 const ChatHeaderRight = () => {
   const { colorScheme } = useColorScheme();
   const colors = Colors[colorScheme ?? "light"];
+  const { createSession } = useChatStore();
+  const { setPromptLibraryVisible } = usePersonalizationStore();
 
   return (
     <View className="flex-row items-center bg-base-200 rounded-full px-1.5 py-1 mr-4 gap-1">
       <TouchableOpacity
         className="p-1.5"
-        onPress={() => toast.info("Comming Soon")}
+        onPress={() => {
+          createSession();
+          toast.success("New Chat started");
+        }}
       >
         <Ionicons name="create-outline" size={20} color={colors.baseContent} />
       </TouchableOpacity>
       <TouchableOpacity
         className="p-1.5"
-        onPress={() => toast.info("Comming Soon")}
+        onPress={() => setPromptLibraryVisible(true)}
       >
-        <Ionicons name="ellipsis-vertical" size={20} color={colors.baseContent} />
+        <Ionicons name="library-outline" size={20} color={colors.baseContent} />
       </TouchableOpacity>
     </View>
   );
@@ -243,7 +524,6 @@ const DrawerLayout = () => {
         name="index"
         options={{
           title: "Chat",
-          customIcon: "chatbubbles-outline",
           headerTitle: "",
           headerLeft: () => <ChatHeaderLeft />,
           headerRight: () => <ChatHeaderRight />,
@@ -254,7 +534,6 @@ const DrawerLayout = () => {
         options={{
           title: "AI Models",
           headerTitle: "AI Models",
-          customIcon: "cube-outline",
         }}
       />
       <Drawer.Screen
@@ -262,7 +541,6 @@ const DrawerLayout = () => {
         options={{
           title: "Knowledge Base",
           headerTitle: "Knowledge Base",
-          customIcon: "document-text-outline",
         }}
       />
       <Drawer.Screen
@@ -270,7 +548,6 @@ const DrawerLayout = () => {
         options={{
           title: "Prompt Library",
           headerTitle: "Prompt Library",
-          customIcon: "library-outline",
         }}
       />
       <Drawer.Screen
@@ -278,7 +555,6 @@ const DrawerLayout = () => {
         options={{
           title: "Personalization",
           headerTitle: "Personalization",
-          customIcon: "options-outline",
         }}
       />
       <Drawer.Screen
@@ -286,13 +562,10 @@ const DrawerLayout = () => {
         options={{
           title: "Profile",
           headerTitle: "Profile",
-          customIcon: "person-outline",
+          drawerItemStyle: { display: "none" },
         }}
       />
-      <Drawer.Screen
-        name="dashboard"
-        options={{ drawerItemStyle: { display: "none" } }}
-      />
+
     </Drawer>
   );
 };

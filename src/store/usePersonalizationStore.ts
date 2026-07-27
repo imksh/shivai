@@ -7,30 +7,82 @@ export interface AIMemory {
   text: string;
 }
 
+export interface PromptProfile {
+  id: string;
+  title: string;
+  prompt: string;
+  icon: string;
+}
+
 interface PersonalizationState {
   enabled: boolean;
   systemInstructions: string;
   memories: AIMemory[];
+  profiles: PromptProfile[];
+  activeProfileId: string | null;
   toggleEnabled: () => void;
   setSystemInstructions: (instructions: string) => void;
   addMemory: (text: string) => void;
   removeMemory: (id: string) => void;
-  getFormattedSystemPrompt: () => string;
+  getFormattedSystemPrompt: (aiName: string) => string;
+  isPromptLibraryVisible: boolean;
+  setPromptLibraryVisible: (visible: boolean) => void;
+  setActiveProfile: (id: string) => void;
+  addProfile: (profile: Omit<PromptProfile, 'id'>) => void;
 }
 
 export const usePersonalizationStore = create<PersonalizationState>()(
   persist(
     (set, get) => ({
       enabled: true,
-      systemInstructions: "Be helpful, concise, and direct in your responses.",
+      systemInstructions: "Be helpful, concise, and direct. Keep your responses very short unless words like 'explain' or 'detail' are mentioned.",
       memories: [
-        { id: "1", text: "Prefers code examples in TypeScript" },
-        { id: "2", text: "Keep explanations clear and easy to read" },
+        { id: "1", text: "Keep explanations clear and easy to read" },
+      ],
+      isPromptLibraryVisible: false,
+      activeProfileId: "1",
+      profiles: [
+        {
+          id: "1",
+          title: "General Assistant",
+          prompt: "Be helpful, concise, and direct. Keep your responses very short unless words like 'explain', 'detail', or 'elaborate' are mentioned.",
+          icon: "chatbubbles-outline",
+        },
+        {
+          id: "2",
+          title: "Coding Expert",
+          prompt: "You are an expert software engineer. Provide clear, concise, and optimized code examples.",
+          icon: "code-slash-outline",
+        },
+        {
+          id: "3",
+          title: "Creative Writer",
+          prompt: "You are a creative writer. Use expressive language, metaphors, and an engaging tone.",
+          icon: "create-outline",
+        },
+        {
+          id: "4",
+          title: "Translator (Hindi)",
+          prompt: "You are a professional translator. Translate all user inputs accurately into Hindi.",
+          icon: "language-outline",
+        },
       ],
 
+      setPromptLibraryVisible: (visible) => set({ isPromptLibraryVisible: visible }),
       toggleEnabled: () => set((state) => ({ enabled: !state.enabled })),
 
       setSystemInstructions: (instructions) => set({ systemInstructions: instructions }),
+
+      setActiveProfile: (id) => {
+        const profile = get().profiles.find(p => p.id === id);
+        if (profile) {
+          set({ activeProfileId: id, systemInstructions: profile.prompt });
+        }
+      },
+
+      addProfile: (profile) => set((state) => ({
+        profiles: [...state.profiles, { ...profile, id: Date.now().toString() }]
+      })),
 
       addMemory: (text) =>
         set((state) => ({
@@ -45,19 +97,18 @@ export const usePersonalizationStore = create<PersonalizationState>()(
           memories: state.memories.filter((m) => m.id !== id),
         })),
 
-      getFormattedSystemPrompt: () => {
-        const { enabled, systemInstructions, memories } = get();
+      getFormattedSystemPrompt: (aiName: string) => {
+        const { enabled, systemInstructions } = get();
         if (!enabled) return "";
 
-        let prompt = "";
+        let prompt = `You are ${aiName}, an intelligent and privacy-first on-device AI assistant.
+Rules for faster responses and high quality:
+- Always be direct, concise, and accurate. Avoid conversational fluff or repetitive intro/outro filler.
+- Structure replies clearly using markdown bullet points, bold terms, and short paragraphs.
+- For code snippets, always enclose them within properly named markdown fences (e.g., \`\`\`python).
+`;
         if (systemInstructions.trim()) {
-          prompt += `[System Instructions: ${systemInstructions.trim()}]\n`;
-        }
-
-        if (memories.length > 0) {
-          prompt += `[User Facts & Preferences to Remember:\n${memories
-            .map((m) => `- ${m.text}`)
-            .join("\n")}]\n\n`;
+          prompt += `\nAdditional Instructions: ${systemInstructions.trim()}\n`;
         }
 
         return prompt;

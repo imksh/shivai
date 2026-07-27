@@ -5,6 +5,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 export interface UserProfile {
   name: string;
   imageUri: string | null;
+  useWebSearch: boolean;
+  aiName: string;
 }
 
 interface ProfileState {
@@ -18,6 +20,8 @@ export const useProfileStore = create<ProfileState>()(
       profile: {
         name: 'Local User',
         imageUri: null,
+        useWebSearch: false,
+        aiName: 'ShivAi',
       },
       updateProfile: (updates) =>
         set((state) => ({

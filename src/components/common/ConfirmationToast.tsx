@@ -5,13 +5,19 @@ import { Txt } from "./Typography";
 import { useColorScheme } from "nativewind";
 import { Colors } from "../../constants/Colors";
 
+interface ConfirmationToastProps {
+  name: string;
+  message: string;
+  fun: () => void;
+  setShow: (show: boolean) => void;
+}
+
 export default function ConfirmationToast({
   name,
   message,
   fun,
-  icon,
   setShow,
-}) {
+}: ConfirmationToastProps) {
   const { colorScheme } = useColorScheme();
   const colors = Colors[colorScheme ?? "light"];
 
@@ -37,8 +43,8 @@ export default function ConfirmationToast({
         }}
       >
         <View className="justify-center items-center px-8">
-          <Txt variant="h1">{name}</Txt>
-          <Txt variant="body" className="mt-4" style={{ textAlign: "center" }}>
+          <Txt variant="xl">{name}</Txt>
+          <Txt variant="sm" className="mt-4" style={{ textAlign: "center" }}>
             {message}
           </Txt>
         </View>
@@ -51,14 +57,14 @@ export default function ConfirmationToast({
             style={{ borderRightWidth: 1, borderRightColor: colors.base300 }}
             onPress={() => setShow(false)}
           >
-            <Txt variant="mid">Cancle</Txt>
+            <Txt variant="md">Cancle</Txt>
           </TouchableOpacity>
           <TouchableOpacity
             className="w-[50%] justify-center items-center"
             style={{ borderLeftWidth: 1, borderLeftColor: colors.base300 }}
             onPress={ok}
           >
-            <Txt variant="mid">Ok</Txt>
+            <Txt variant="md">Ok</Txt>
           </TouchableOpacity>
         </View>
       </View>

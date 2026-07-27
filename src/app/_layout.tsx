@@ -47,10 +47,9 @@ export default function RootLayout() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Removed user auth flow redirect
+  // Route to (drawer) on app load
   useEffect(() => {
-    // If user starts up on the root layout, we ensure they are inside the drawer flow
-    if (segments.length === 0 || segments[0] === "(auth)") {
+    if ((segments as string[]).length === 0) {
       router.replace("/(drawer)");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -1,14 +1,17 @@
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system';
+import { extractText as extractPdfText } from 'unpdf';
+import * as base64 from 'base64-js';
+import TextRecognition from '@react-native-ml-kit/text-recognition';
 
 class DocumentService {
   /**
-   * Opens the device file picker to select a document
+   * Opens the device file picker to select a document or image
    */
   async pickDocument() {
     try {
       const result = await DocumentPicker.getDocumentAsync({
-        type: ['application/pdf', 'text/plain', 'text/markdown'],
+        type: ['application/pdf', 'text/plain', 'text/markdown', 'image/*'],
         copyToCacheDirectory: true,
       });
 
@@ -23,14 +26,26 @@ class DocumentService {
   }
 
   /**
-   * Reads text from a local file.
-   * Note: A real app needs a PDF parser (e.g. pdf.js) here.
+   * Reads text from a local file, PDF, or image via OCR.
    */
   async extractText(fileUri: string, mimeType?: string): Promise<string> {
     try {
+      if (mimeType?.startsWith('image/')) {
+        const result = await TextRecognition.recognize(fileUri);
+        if (!result.text || result.text.trim().length === 0) {
+          return "[System Note: The user attached an image, but no readable text was found in it. As a text-only AI, you cannot see visual objects or scenes in images, only the text extracted via OCR.]";
+        }
+        return result.text;
+      }
+
       if (mimeType === 'application/pdf') {
-        // Placeholder for PDF parsing
-        return "[PDF Content Extraction Not Implemented Yet. In a real app we'd use a local PDF parser here.]";
+        const base64Data = await FileSystem.readAsStringAsync(fileUri, {
+          encoding: FileSystem.EncodingType.Base64,
+        });
+        const uint8Array = base64.toByteArray(base64Data);
+        
+        const { text } = await extractPdfText(uint8Array);
+        return Array.isArray(text) ? text.join('\n') : text;
       }
 
       // Read plain text / markdown
