@@ -15,11 +15,13 @@ interface StreamingState {
   streamingContent: string;
   /** Whether generation is actively running. */
   isStreaming: boolean;
+  /** The session ID that is currently streaming. */
+  streamingSessionId: string | null;
 
   /** Append a new batch of tokens to the streaming buffer. */
   appendTokens: (tokens: string) => void;
   /** Reset streaming state (call before starting a new generation). */
-  startStreaming: () => void;
+  startStreaming: (sessionId: string) => void;
   /** Mark streaming as done without clearing content. */
   stopStreaming: () => void;
   /** Clear all streaming state. */
@@ -29,13 +31,14 @@ interface StreamingState {
 export const useStreamingStore = create<StreamingState>()((set, get) => ({
   streamingContent: '',
   isStreaming: false,
+  streamingSessionId: null,
 
   appendTokens: (tokens) =>
     set((state) => ({ streamingContent: state.streamingContent + tokens })),
 
-  startStreaming: () => set({ streamingContent: '', isStreaming: true }),
+  startStreaming: (sessionId) => set({ streamingContent: '', isStreaming: true, streamingSessionId: sessionId }),
 
-  stopStreaming: () => set({ isStreaming: false }),
+  stopStreaming: () => set({ isStreaming: false, streamingSessionId: null }),
 
-  reset: () => set({ streamingContent: '', isStreaming: false }),
+  reset: () => set({ streamingContent: '', isStreaming: false, streamingSessionId: null }),
 }));

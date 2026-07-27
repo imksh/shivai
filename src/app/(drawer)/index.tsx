@@ -8,6 +8,7 @@ import {
   TextInput,
   Keyboard,
   Image,
+  ActivityIndicator,
 } from "react-native";
 import InfinityAnimation from "@/assets/animations/infinity.json";
 import LottieView from "lottie-react-native";
@@ -22,6 +23,7 @@ import { useDocumentStore } from "../../store/useDocumentStore";
 import { usePersonalizationStore } from "../../store/usePersonalizationStore";
 import { useProfileStore } from "../../store/useProfileStore";
 import { useModelStore } from "../../store/useModelStore";
+import { usePromptStore } from "../../store/usePromptStore";
 import { aiService } from "../../services/ai.service";
 import { documentService } from "../../services/document.service";
 import { webSearchService } from "../../services/webSearch.service";
@@ -63,6 +65,7 @@ export default function ChatScreen() {
   // Streaming store: fast in-memory buffer — no AsyncStorage writes during generation
   const streamingContent = useStreamingStore((s) => s.streamingContent);
   const isStreaming = useStreamingStore((s) => s.isStreaming);
+  const streamingSessionId = useStreamingStore((s) => s.streamingSessionId);
 
   const { documents } = useDocumentStore();
   const { profile } = useProfileStore();
@@ -75,14 +78,14 @@ export default function ChatScreen() {
   // During streaming, inject the live content into the last (assistant) message
   // without touching the persisted store at all.
   const displayMessages = React.useMemo(() => {
-    if (!isStreaming || messages.length === 0) return messages;
+    if (!isStreaming || messages.length === 0 || streamingSessionId !== activeSessionId) return messages;
     const last = messages[messages.length - 1];
     if (last.role !== 'assistant') return messages;
     return [
       ...messages.slice(0, -1),
       { ...last, content: streamingContent },
     ];
-  }, [messages, isStreaming, streamingContent]);
+  }, [messages, isStreaming, streamingContent, streamingSessionId, activeSessionId]);
 
   useEffect(() => {
     setTimeout(() => {
@@ -146,14 +149,18 @@ export default function ChatScreen() {
     aiService.stop();
     // Flush whatever streamed before stop into the persisted store
     const partial = useStreamingStore.getState().streamingContent;
+    const sessionId = useStreamingStore.getState().streamingSessionId;
     useStreamingStore.getState().stopStreaming();
-    updateLastMessage(partial || "[Cancelled]");
+    updateLastMessage(partial || "[Cancelled]", sessionId);
     setIsGenerating(false);
   };
 
   // Voice mode: send message and return AI response as plain string
   const handleVoiceSend = async (text: string): Promise<string> => {
-    if (!activeSessionId) createSession();
+    let currentSessionId = activeSessionId;
+    if (!currentSessionId) {
+      currentSessionId = createSession();
+    }
 
     addMessage({
       id: Date.now().toString(),
@@ -188,7 +195,7 @@ export default function ChatScreen() {
       content: "",
     });
     setIsGenerating(true);
-    useStreamingStore.getState().startStreaming();
+    useStreamingStore.getState().startStreaming(currentSessionId);
 
     let finalVoiceResponse = "";
     try {
@@ -202,14 +209,14 @@ export default function ChatScreen() {
           // Generation done — flush final content to the persisted store once
           finalVoiceResponse = useStreamingStore.getState().streamingContent;
           useStreamingStore.getState().stopStreaming();
-          updateLastMessage(finalVoiceResponse);
+          updateLastMessage(finalVoiceResponse, currentSessionId);
           setIsGenerating(false);
         },
       );
     } catch (e: any) {
       finalVoiceResponse = useStreamingStore.getState().streamingContent;
       useStreamingStore.getState().stopStreaming();
-      updateLastMessage(`Error: ${(e as any)?.message || "Unknown error"}`);
+      updateLastMessage(`Error: ${(e as any)?.message || "Unknown error"}`, currentSessionId);
       setIsGenerating(false);
     }
     return finalVoiceResponse;
@@ -230,8 +237,9 @@ export default function ChatScreen() {
       return;
     }
 
-    if (!activeSessionId) {
-      createSession(); // createSession handles initial active state
+    let currentSessionId = activeSessionId;
+    if (!currentSessionId) {
+      currentSessionId = createSession(); // createSession handles initial active state
     }
 
     addMessage({
@@ -294,7 +302,7 @@ export default function ChatScreen() {
     });
 
     // Start streaming into the fast in-memory store
-    useStreamingStore.getState().startStreaming();
+    useStreamingStore.getState().startStreaming(currentSessionId);
 
     try {
       await aiService.generateResponse(
@@ -307,14 +315,14 @@ export default function ChatScreen() {
           // Generation complete — write to persisted store exactly once
           const finalContent = useStreamingStore.getState().streamingContent;
           useStreamingStore.getState().stopStreaming();
-          updateLastMessage(finalContent);
+          updateLastMessage(finalContent, currentSessionId);
           setIsGenerating(false);
         },
       );
     } catch (error: any) {
       console.error("Chat Error:", error);
       useStreamingStore.getState().stopStreaming();
-      updateLastMessage(`Error: ${error?.message || "Unknown error occurred"}`);
+      updateLastMessage(`Error: ${error?.message || "Unknown error occurred"}`, currentSessionId);
       setIsGenerating(false);
     }
   };
@@ -323,6 +331,14 @@ export default function ChatScreen() {
 
   return (
     <View className="flex-1 bg-base-100">
+      {activeModelId && !isModelLoaded && (
+        <View className="bg-primary/10 px-4 py-2 flex-row items-center justify-center border-b border-primary/20">
+          <ActivityIndicator size="small" color={colors.primary} style={{ marginRight: 8 }} />
+          <Txt variant="sm" weight="medium" className="text-primary">
+            Loading AI Model into memory...
+          </Txt>
+        </View>
+      )}
       <KeyboardAvoidingView
         className="flex-1"
         behavior="padding"
@@ -533,7 +549,7 @@ export default function ChatScreen() {
         </View>
       </KeyboardAvoidingView>
 
-      {/* Prompt Library Modal */}
+      {/* AI Behavior Selection Modal */}
       <BottomModal
         isOpen={usePersonalizationStore(
           (state) => state.isPromptLibraryVisible,
@@ -545,7 +561,7 @@ export default function ChatScreen() {
       >
         <View className="flex-row justify-between items-center mb-4">
           <Txt variant="xl" weight="bold">
-            Prompt Library
+            AI Personalities
           </Txt>
           <TouchableOpacity
             onPress={() =>
@@ -602,6 +618,58 @@ export default function ChatScreen() {
             </TouchableOpacity>
           );
         })}
+      </BottomModal>
+
+      {/* Prompt Library Modal */}
+      <BottomModal
+        isOpen={usePromptStore((state) => state.isPromptModalVisible)}
+        onClose={() => usePromptStore.getState().setPromptModalVisible(false)}
+        heightPercent={0.65}
+      >
+        <View className="flex-row justify-between items-center mb-4">
+          <Txt variant="xl" weight="bold">
+            Prompt Library
+          </Txt>
+          <TouchableOpacity
+            onPress={() => usePromptStore.getState().setPromptModalVisible(false)}
+          >
+            <Ionicons name="close" size={24} color={colors.baseContent} />
+          </TouchableOpacity>
+        </View>
+        <Txt className="text-secondary mb-4">
+          Select a quick prompt to start:
+        </Txt>
+
+        <ScrollView showsVerticalScrollIndicator={false}>
+          {usePromptStore((state) => state.prompts).map((prompt) => (
+            <TouchableOpacity
+              key={prompt.id}
+              className="flex-row items-center p-3 mb-2 rounded-xl bg-base-200"
+              onPress={() => {
+                setInputText(prompt.prompt);
+                usePromptStore.getState().setPromptModalVisible(false);
+              }}
+            >
+              <Ionicons
+                name={(prompt.icon as any) || "document-text-outline"}
+                size={24}
+                color={colors.primary}
+                style={{ marginRight: 12 }}
+              />
+              <View className="flex-1">
+                <View className="flex-row items-center">
+                  <Txt weight="bold">{prompt.title}</Txt>
+                  {prompt.isCustom && (
+                    <Badge label="CUSTOM" variant="warning" soft size="sm" className="ml-2" />
+                  )}
+                </View>
+                <Txt className="text-secondary text-xs mt-1" numberOfLines={2}>
+                  {prompt.prompt}
+                </Txt>
+              </View>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
       </BottomModal>
 
       {/* Voice Mode Overlay */}

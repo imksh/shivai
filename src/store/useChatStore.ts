@@ -37,7 +37,7 @@ interface ChatState {
   clearAllSessions: () => void;
   
   addMessage: (message: Message) => void;
-  updateLastMessage: (content: string) => void;
+  updateLastMessage: (content: string, sessionId?: string | null) => void;
   setIsGenerating: (isGenerating: boolean) => void;
   clearChat: () => void; // Clears current chat messages
 }
@@ -130,11 +130,12 @@ export const useChatStore = create<ChatState>()(
         return { sessions, activeSessionId: activeId };
       }),
 
-      updateLastMessage: (content) => set((state) => {
-        if (!state.activeSessionId) return state;
+      updateLastMessage: (content, sessionId) => set((state) => {
+        const targetSessionId = sessionId || state.activeSessionId;
+        if (!targetSessionId) return state;
         
         const sessions = state.sessions.map(s => {
-          if (s.id === state.activeSessionId) {
+          if (s.id === targetSessionId) {
             const newMessages = [...s.messages];
             if (newMessages.length > 0) {
               newMessages[newMessages.length - 1].content = content;

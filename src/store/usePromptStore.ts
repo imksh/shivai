@@ -44,6 +44,8 @@ const DEFAULT_PROMPTS: PromptTemplate[] = [
 
 interface PromptState {
   prompts: PromptTemplate[];
+  isPromptModalVisible: boolean;
+  setPromptModalVisible: (visible: boolean) => void;
   addCustomPrompt: (prompt: Omit<PromptTemplate, 'id' | 'isCustom'>) => void;
   removePrompt: (id: string) => void;
 }
@@ -52,6 +54,8 @@ export const usePromptStore = create<PromptState>()(
   persist(
     (set) => ({
       prompts: DEFAULT_PROMPTS,
+      isPromptModalVisible: false,
+      setPromptModalVisible: (visible) => set({ isPromptModalVisible: visible }),
       addCustomPrompt: (promptData) =>
         set((state) => ({
           prompts: [

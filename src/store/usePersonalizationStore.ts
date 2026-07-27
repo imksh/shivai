@@ -66,6 +66,12 @@ export const usePersonalizationStore = create<PersonalizationState>()(
           prompt: "You are a professional translator. Translate all user inputs accurately into Hindi.",
           icon: "language-outline",
         },
+        {
+          id: "5",
+          title: "Human Friend",
+          prompt: "Act like a normal human chatting with a friend. Use casual language, be empathetic, and keep the conversation natural, relaxed, and conversational.",
+          icon: "happy-outline",
+        },
       ],
 
       setPromptLibraryVisible: (visible) => set({ isPromptLibraryVisible: visible }),
@@ -98,7 +104,7 @@ export const usePersonalizationStore = create<PersonalizationState>()(
         })),
 
       getFormattedSystemPrompt: (aiName: string) => {
-        const { enabled, systemInstructions } = get();
+        const { enabled, systemInstructions, memories } = get();
         if (!enabled) return "";
 
         let prompt = `You are ${aiName}, an intelligent and privacy-first on-device AI assistant.
@@ -111,12 +117,37 @@ Rules for faster responses and high quality:
           prompt += `\nAdditional Instructions: ${systemInstructions.trim()}\n`;
         }
 
+        if (memories && memories.length > 0) {
+          prompt += `\nImportant facts to remember about the human user you are talking to:\n`;
+          memories.forEach((m) => {
+            prompt += `- ${m.text}\n`;
+          });
+        }
+
         return prompt;
       },
     }),
     {
       name: "personalization-storage",
       storage: createJSONStorage(() => AsyncStorage),
+      merge: (persistedState: any, currentState: PersonalizationState) => {
+        const mergedProfiles = [...currentState.profiles];
+        if (persistedState.profiles) {
+          persistedState.profiles.forEach((p: PromptProfile) => {
+            const existsIndex = mergedProfiles.findIndex((mp) => mp.id === p.id);
+            if (existsIndex !== -1) {
+              mergedProfiles[existsIndex] = p; // override with persisted (e.g. if edited)
+            } else {
+              mergedProfiles.push(p);
+            }
+          });
+        }
+        return {
+          ...currentState,
+          ...persistedState,
+          profiles: mergedProfiles,
+        };
+      },
     }
   )
 );

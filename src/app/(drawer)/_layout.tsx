@@ -21,6 +21,7 @@ import { documentDirectory } from "expo-file-system/legacy";
 import BottomModal from "../../components/ui/BottomModal";
 import { useModelStore } from "../../store/useModelStore";
 import { usePersonalizationStore } from "../../store/usePersonalizationStore";
+import { usePromptStore } from "../../store/usePromptStore";
 
 
 function CustomDrawerContent(props: any) {
@@ -471,6 +472,7 @@ const ChatHeaderRight = () => {
   const colors = Colors[colorScheme ?? "light"];
   const { createSession } = useChatStore();
   const { setPromptLibraryVisible } = usePersonalizationStore();
+  const { setPromptModalVisible } = usePromptStore();
 
   return (
     <View className="flex-row items-center bg-base-200 rounded-full px-1.5 py-1 mr-4 gap-1">
@@ -486,6 +488,12 @@ const ChatHeaderRight = () => {
       <TouchableOpacity
         className="p-1.5"
         onPress={() => setPromptLibraryVisible(true)}
+      >
+        <Ionicons name="people-outline" size={20} color={colors.baseContent} />
+      </TouchableOpacity>
+      <TouchableOpacity
+        className="p-1.5"
+        onPress={() => setPromptModalVisible(true)}
       >
         <Ionicons name="library-outline" size={20} color={colors.baseContent} />
       </TouchableOpacity>

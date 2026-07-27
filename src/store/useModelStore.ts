@@ -11,14 +11,25 @@ export interface Model {
   isActive: boolean;
 }
 
+export interface CustomAvailableModel {
+  id: string;
+  name: string;
+  size: string;
+  description: string;
+  url: string;
+}
+
 interface ModelState {
   models: Model[];
+  customAvailableModels: CustomAvailableModel[];
   activeModelId: string | null;
   isModelLoaded: boolean;
   setIsModelLoaded: (loaded: boolean) => void;
   setModels: (models: Model[]) => void;
   setActiveModel: (id: string) => void;
   addModel: (model: Model) => void;
+  removeModel: (id: string) => void;
+  addCustomAvailableModel: (model: CustomAvailableModel) => void;
   clearAllModels: () => void;
 }
 
@@ -26,11 +37,14 @@ export const useModelStore = create<ModelState>()(
   persist(
     (set) => ({
       models: [],
+      customAvailableModels: [],
       activeModelId: null,
       isModelLoaded: false,
       setIsModelLoaded: (loaded) => set({ isModelLoaded: loaded }),
       setModels: (models) => set({ models }),
       addModel: (model) => set((state) => ({ models: [...state.models, model] })),
+      removeModel: (id) => set((state) => ({ models: state.models.filter(m => m.id !== id) })),
+      addCustomAvailableModel: (model) => set((state) => ({ customAvailableModels: [...state.customAvailableModels, model] })),
       clearAllModels: () => set({ models: [], activeModelId: null }),
       setActiveModel: (id) => set((state) => {
         // In a real app we'd also update the DB here or via an effect
