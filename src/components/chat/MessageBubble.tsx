@@ -1,5 +1,12 @@
 import React, { memo, useState } from "react";
-import { View, Text, TouchableOpacity, Pressable, Platform, Image } from "react-native";
+import {
+  View,
+  Text,
+  TouchableOpacity,
+  Pressable,
+  Platform,
+  Image,
+} from "react-native";
 import { useColorScheme } from "nativewind";
 import { Colors } from "../../constants/Colors";
 import { HStack } from "../ui/layout/Stack";
@@ -7,7 +14,7 @@ import * as Speech from "expo-speech";
 import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
 import { toast } from "../../utils/toast";
-import Markdown from 'react-native-markdown-display';
+import Markdown from "react-native-markdown-display";
 import LottieView from "lottie-react-native";
 import TypingAnimation from "@/assets/animations/typing.json";
 import CodeBlock from "./CodeBlock";
@@ -59,21 +66,21 @@ function MessageBubble({ role, content, attachedMedia }: MessageBubbleProps) {
         alignItems: isUser ? "flex-end" : "flex-start",
       }}
     >
-        <HStack
-          align="flex-end"
-          spacing={8}
+      <HStack
+        align="flex-end"
+        spacing={8}
+        style={{
+          flexDirection: isUser ? "row-reverse" : "row",
+          maxWidth: "90%",
+        }}
+      >
+        <Pressable
+          onLongPress={handleCopy}
           style={{
-            flexDirection: isUser ? "row-reverse" : "row",
-            maxWidth: "90%",
+            flexDirection: "column",
+            alignItems: isUser ? "flex-end" : "flex-start",
           }}
         >
-          <Pressable
-            onLongPress={handleCopy}
-            style={{
-              flexDirection: "column",
-              alignItems: isUser ? "flex-end" : "flex-start",
-            }}
-          >
           <View
             style={{
               backgroundColor: isUser ? colors.primary : colors.base200,
@@ -85,10 +92,16 @@ function MessageBubble({ role, content, attachedMedia }: MessageBubbleProps) {
               overflow: "hidden",
             }}
           >
-            {attachedMedia && attachedMedia.type?.startsWith('image') && (
-              <Image 
-                source={{ uri: attachedMedia.path }} 
-                style={{ width: 150, height: 150, borderRadius: 12, marginBottom: content ? 8 : 0, backgroundColor: colors.base300 }} 
+            {attachedMedia && attachedMedia.type?.startsWith("image") && (
+              <Image
+                source={{ uri: attachedMedia.path }}
+                style={{
+                  width: 150,
+                  height: 150,
+                  borderRadius: 12,
+                  marginBottom: content ? 8 : 0,
+                  backgroundColor: colors.base300,
+                }}
                 resizeMode="cover"
               />
             )}
@@ -112,28 +125,67 @@ function MessageBubble({ role, content, attachedMedia }: MessageBubbleProps) {
             ) : (
               <Markdown
                 style={{
-                  body: { color: colors.baseContent, fontSize: 15.5, lineHeight: 25 },
+                  body: {
+                    color: colors.baseContent,
+                    fontSize: 15.5,
+                    lineHeight: 25,
+                  },
                   paragraph: { marginBottom: 6, marginTop: 0 },
-                  heading1: { color: colors.baseContent, fontSize: 20, fontWeight: '700', marginTop: 12, marginBottom: 6, lineHeight: 28 },
-                  heading2: { color: colors.baseContent, fontSize: 17, fontWeight: '700', marginTop: 10, marginBottom: 5, lineHeight: 24 },
-                  heading3: { color: colors.baseContent, fontSize: 15.5, fontWeight: '600', marginTop: 8, marginBottom: 4 },
-                  strong: { fontWeight: '700', color: colors.baseContent },
-                  em: { fontStyle: 'italic', color: colors.secondary },
+                  heading1: {
+                    color: colors.baseContent,
+                    fontSize: 20,
+                    fontWeight: "700",
+                    marginTop: 12,
+                    marginBottom: 6,
+                    lineHeight: 28,
+                  },
+                  heading2: {
+                    color: colors.baseContent,
+                    fontSize: 17,
+                    fontWeight: "700",
+                    marginTop: 10,
+                    marginBottom: 5,
+                    lineHeight: 24,
+                  },
+                  heading3: {
+                    color: colors.baseContent,
+                    fontSize: 15.5,
+                    fontWeight: "600",
+                    marginTop: 8,
+                    marginBottom: 4,
+                  },
+                  strong: { fontWeight: "700", color: colors.baseContent },
+                  em: { fontStyle: "italic", color: colors.secondary },
                   bullet_list: { marginBottom: 6, marginTop: 4 },
                   ordered_list: { marginBottom: 6, marginTop: 4 },
                   list_item: { marginBottom: 4 },
-                  bullet_list_icon: { color: colors.primary, marginRight: 6, fontSize: 15 },
-                  ordered_list_icon: { color: colors.primary, marginRight: 6, fontSize: 15 },
+                  bullet_list_icon: {
+                    color: colors.primary,
+                    marginRight: 6,
+                    fontSize: 15,
+                  },
+                  ordered_list_icon: {
+                    color: colors.primary,
+                    marginRight: 6,
+                    fontSize: 15,
+                  },
                   code_inline: {
                     backgroundColor: colors.base300,
                     paddingHorizontal: 6,
                     paddingVertical: 2,
                     borderRadius: 5,
                     color: colors.primary,
-                    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+                    fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace",
                     fontSize: 13.5,
                   },
-                  fence: { backgroundColor: colors.base300, padding: 10, borderRadius: 10, color: colors.baseContent, marginTop: 8, marginBottom: 8 },
+                  fence: {
+                    backgroundColor: colors.base300,
+                    padding: 10,
+                    borderRadius: 10,
+                    color: colors.baseContent,
+                    marginTop: 8,
+                    marginBottom: 8,
+                  },
                   blockquote: {
                     backgroundColor: colors.base300,
                     borderLeftColor: colors.primary,
@@ -143,25 +195,45 @@ function MessageBubble({ role, content, attachedMedia }: MessageBubbleProps) {
                     borderRadius: 4,
                     marginVertical: 6,
                   },
-                  hr: { backgroundColor: colors.base300, height: 1, marginVertical: 10 },
-                  table: { borderWidth: 1, borderColor: colors.base300, borderRadius: 6, marginVertical: 8 },
-                  th: { backgroundColor: colors.base200, padding: 8, fontWeight: '700' },
-                  td: { padding: 8, borderTopWidth: 1, borderColor: colors.base300 },
-                  link: { color: colors.primary, textDecorationLine: 'underline' },
+                  hr: {
+                    backgroundColor: colors.base300,
+                    height: 1,
+                    marginVertical: 10,
+                  },
+                  table: {
+                    borderWidth: 1,
+                    borderColor: colors.base300,
+                    borderRadius: 6,
+                    marginVertical: 8,
+                  },
+                  th: {
+                    backgroundColor: colors.base200,
+                    padding: 8,
+                    fontWeight: "700",
+                  },
+                  td: {
+                    padding: 8,
+                    borderTopWidth: 1,
+                    borderColor: colors.base300,
+                  },
+                  link: {
+                    color: colors.primary,
+                    textDecorationLine: "underline",
+                  },
                 }}
                 rules={{
                   fence: (node, children, parent, styles) => {
-                    const code = node.content?.trimEnd() || '';
-                    const lang = (node.info || 'text').toLowerCase().trim();
+                    const code = node.content?.trimEnd() || "";
+                    const lang = (node.info || "text").toLowerCase().trim();
                     return (
                       <CodeBlock
                         key={node.key}
                         code={code}
                         language={lang}
-                        isDark={colorScheme === 'dark'}
+                        isDark={colorScheme === "dark"}
                       />
                     );
-                  }
+                  },
                 }}
               >
                 {content}
@@ -172,7 +244,9 @@ function MessageBubble({ role, content, attachedMedia }: MessageBubbleProps) {
             <View style={{ flexDirection: "row", marginTop: 6, marginLeft: 4 }}>
               <TouchableOpacity onPress={handleSpeak} style={{ padding: 4 }}>
                 <Ionicons
-                  name={isSpeaking ? "stop-circle-outline" : "volume-medium-outline"}
+                  name={
+                    isSpeaking ? "stop-circle-outline" : "volume-medium-outline"
+                  }
                   size={18}
                   color={isSpeaking ? colors.primary : colors.secondary}
                 />

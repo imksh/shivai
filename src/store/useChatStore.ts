@@ -138,7 +138,10 @@ export const useChatStore = create<ChatState>()(
           if (s.id === targetSessionId) {
             const newMessages = [...s.messages];
             if (newMessages.length > 0) {
-              newMessages[newMessages.length - 1].content = content;
+              newMessages[newMessages.length - 1] = {
+                ...newMessages[newMessages.length - 1],
+                content
+              };
             }
             return { ...s, messages: newMessages, updatedAt: Date.now() };
           }

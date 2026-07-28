@@ -207,6 +207,7 @@ export default function ChatScreen() {
         },
         () => {
           // Generation done — flush final content to the persisted store once
+          if (!useStreamingStore.getState().isStreaming) return;
           finalVoiceResponse = useStreamingStore.getState().streamingContent;
           useStreamingStore.getState().stopStreaming();
           updateLastMessage(finalVoiceResponse, currentSessionId);
@@ -214,6 +215,7 @@ export default function ChatScreen() {
         },
       );
     } catch (e: any) {
+      if (!useStreamingStore.getState().isStreaming) return "";
       finalVoiceResponse = useStreamingStore.getState().streamingContent;
       useStreamingStore.getState().stopStreaming();
       updateLastMessage(`Error: ${(e as any)?.message || "Unknown error"}`, currentSessionId);
@@ -313,6 +315,7 @@ export default function ChatScreen() {
         },
         () => {
           // Generation complete — write to persisted store exactly once
+          if (!useStreamingStore.getState().isStreaming) return;
           const finalContent = useStreamingStore.getState().streamingContent;
           useStreamingStore.getState().stopStreaming();
           updateLastMessage(finalContent, currentSessionId);
@@ -320,6 +323,7 @@ export default function ChatScreen() {
         },
       );
     } catch (error: any) {
+      if (!useStreamingStore.getState().isStreaming) return;
       console.error("Chat Error:", error);
       useStreamingStore.getState().stopStreaming();
       updateLastMessage(`Error: ${error?.message || "Unknown error occurred"}`, currentSessionId);

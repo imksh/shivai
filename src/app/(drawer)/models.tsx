@@ -107,6 +107,7 @@ export default function ModelsScreen() {
   const [activatingId, setActivatingId] = useState<string | null>(null);
 
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [isResolvingUrl, setIsResolvingUrl] = useState(false);
   const [newModelTitle, setNewModelTitle] = useState("");
   const [newModelDesc, setNewModelDesc] = useState("");
   const [newModelUrl, setNewModelUrl] = useState("");
@@ -199,7 +200,7 @@ export default function ModelsScreen() {
       );
 
       useModelStore.getState().setIsModelLoaded(false);
-      
+
       if (activeModelId && activeModelId !== modelId) {
         await aiService.release();
       }
@@ -241,25 +242,80 @@ export default function ModelsScreen() {
     }
   };
 
-  const handleAddModel = () => {
+  const handleAddModel = async () => {
     if (!newModelTitle || !newModelUrl) {
       toast.error("Title and Download Link are required.");
       return;
     }
-    const newId =
-      newModelTitle.toLowerCase().replace(/[^a-z0-9]/g, "-") + "-" + Date.now();
-    addCustomAvailableModel({
-      id: newId,
-      name: newModelTitle,
-      description: newModelDesc || "Custom imported model",
-      url: newModelUrl,
-      size: "Custom",
-    });
-    setNewModelTitle("");
-    setNewModelDesc("");
-    setNewModelUrl("");
-    setIsAddModalOpen(false);
-    toast.success("Model added to the list!");
+
+    setIsResolvingUrl(true);
+    let resolvedUrl = newModelUrl.trim();
+
+    try {
+      if (resolvedUrl.includes("huggingface.co")) {
+        if (resolvedUrl.includes("/blob/")) {
+          resolvedUrl = resolvedUrl.replace("/blob/", "/resolve/");
+        } else if (!resolvedUrl.endsWith(".gguf")) {
+          const match = resolvedUrl.match(/huggingface\.co\/([^/]+\/[^/]+)/);
+          if (match) {
+            const repoId = match[1];
+            toast.info("Resolving HuggingFace repository...");
+            const response = await fetch(
+              `https://huggingface.co/api/models/${repoId}/tree/main`,
+            );
+            if (response.ok) {
+              const files = await response.json();
+              const ggufFiles = files.filter((f: any) =>
+                f.path.endsWith(".gguf"),
+              );
+              if (ggufFiles.length > 0) {
+                const preferred =
+                  ggufFiles.find((f: any) =>
+                    f.path.toLowerCase().includes("q4_k_m"),
+                  ) ||
+                  ggufFiles.find((f: any) =>
+                    f.path.toLowerCase().includes("q4_0"),
+                  ) ||
+                  ggufFiles[0];
+                resolvedUrl = `https://huggingface.co/${repoId}/resolve/main/${preferred.path}`;
+              } else {
+                toast.error("No .gguf files found in this repository.");
+                setIsResolvingUrl(false);
+                return;
+              }
+            }
+          }
+        }
+      }
+
+      if (!resolvedUrl.startsWith("http")) {
+        toast.error("Invalid URL format.");
+        setIsResolvingUrl(false);
+        return;
+      }
+
+      const newId =
+        newModelTitle.toLowerCase().replace(/[^a-z0-9]/g, "-") +
+        "-" +
+        Date.now();
+      addCustomAvailableModel({
+        id: newId,
+        name: newModelTitle,
+        description: newModelDesc || "Custom imported model",
+        url: resolvedUrl,
+        size: "Custom",
+      });
+
+      setNewModelTitle("");
+      setNewModelDesc("");
+      setNewModelUrl("");
+      setIsAddModalOpen(false);
+      toast.success("Model added to the list!");
+    } catch{
+      toast.error("Failed to resolve URL. Please enter a direct .gguf link.");
+    } finally {
+      setIsResolvingUrl(false);
+    }
   };
 
   return (
@@ -274,7 +330,7 @@ export default function ModelsScreen() {
         </Txt>
       </View>
 
-      <View className="px-4 mt-6">
+      <View className="px-4 mt-6 pb-8">
         <HStack justify="space-between" align="center" className="mb-4">
           <Txt variant="lg" className="font-bold">
             Available Models
@@ -406,9 +462,11 @@ export default function ModelsScreen() {
             />
 
             <Button
-              label="Add Model"
+              label={isResolvingUrl ? "Resolving URL..." : "Add Model"}
               variant="primary"
               onPress={handleAddModel}
+              isLoading={isResolvingUrl}
+              disabled={isResolvingUrl}
               className="mt-4"
             />
           </VStack>
