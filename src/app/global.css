@@ -4,43 +4,38 @@
 
 @layer base {
   :root {
-    /* Surface */
-    --color-base-100: 255 255 255;      /* #FFFFFF */
-    --color-base-200: 247 247 248;      /* #F7F7F8 */
-    --color-base-300: 229 231 235;      /* #E5E7EB */
-    --color-base-content: 23 23 23;     /* #171717 */
+    /* Surfaces */
+    --color-base-100: 255 255 255; /* #FFFFFF */
+    --color-base-200: 248 250 252; /* #F8FAFC */
+    --color-base-300: 226 232 240; /* #E2E8F0 */
+    --color-base-content: 15 23 42; /* #0F172A */
 
     /* Brand */
-    --color-primary: 59 130 246;        /* #3B82F6 */
+    --color-primary: 59 130 246; /* #3B82F6 */
     --color-primary-content: 255 255 255;
 
-    --color-secondary: 107 114 128;     /* #6B7280 */
+    --color-secondary: 100 116 139; /* #64748B */
     --color-secondary-content: 255 255 255;
 
-    --color-accent: 20 184 166;         /* #14B8A6 */
+    --color-accent: 20 184 166; /* #14B8A6 */
     --color-accent-content: 255 255 255;
 
     /* Neutral */
-    --color-neutral: 64 64 64;          /* #404040 */
+    --color-neutral: 30 41 59; /* #1E293B */
     --color-neutral-content: 255 255 255;
 
     /* Semantic */
-    --color-info: 59 130 246;           /* #3B82F6 */
+    --color-info: 14 165 233; /* #0EA5E9 */
     --color-info-content: 255 255 255;
 
-    --color-success: 34 197 94;         /* #22C55E */
+    --color-success: 34 197 94; /* #22C55E */
     --color-success-content: 255 255 255;
 
-    --color-warning: 245 158 11;        /* #F59E0B */
+    --color-warning: 245 158 11; /* #F59E0B */
     --color-warning-content: 255 255 255;
 
-    --color-error: 239 68 68;           /* #EF4444 */
+    --color-error: 239 68 68; /* #EF4444 */
     --color-error-content: 255 255 255;
-
-    /* Extras */
-    --color-border: 229 231 235;        /* #E5E7EB */
-    --color-muted: 247 247 248;         /* #F7F7F8 */
-    --color-placeholder: 156 163 175;   /* #9CA3AF */
 
     /* Radius */
     --rounded-box: 16px;
@@ -48,45 +43,75 @@
     --rounded-badge: 999px;
   }
 
+  .dark {
+    /* Surfaces (true black + neutral carbon charcoal) */
+    --color-base-100: 0 0 0; /* #000000 */
+    --color-base-200: 18 18 18; /* #121212 */
+    --color-base-300: 38 38 38; /* #262626 */
+    --color-base-content: 200 205 213; /* #C8CDD5 */
+
+    /* Brand */
+    --color-primary: 59 130 246; /* #3B82F6 */
+    --color-primary-content: 241 245 249; /* #F1F5F9 */
+
+    --color-secondary: 142 142 147; /* #8E8E93 */
+    --color-secondary-content: 0 0 0;
+
+    --color-accent: 45 212 191; /* #2DD4BF */
+    --color-accent-content: 0 0 0;
+
+    /* Neutral */
+    --color-neutral: 200 205 213; /* #C8CDD5 */
+    --color-neutral-content: 0 0 0;
+
+    /* Semantic */
+    --color-info: 56 189 248; /* #38BDF8 */
+    --color-info-content: 0 0 0;
+
+    --color-success: 74 222 128; /* #4ADE80 */
+    --color-success-content: 0 0 0;
+
+    --color-warning: 251 191 36; /* #FBBF24 */
+    --color-warning-content: 0 0 0;
+
+    --color-error: 248 113 113; /* #F87171 */
+    --color-error-content: 255 255 255;
+  }
+
   @media (prefers-color-scheme: dark) {
     :root {
-      /* Surface */
-      --color-base-100: 33 33 33;       /* #212121 */
-      --color-base-200: 47 47 47;       /* #2F2F2F */
-      --color-base-300: 64 64 64;       /* #404040 */
-      --color-base-content: 236 236 241;/* #ECECF1 */
+      /* Surfaces (true black + neutral carbon charcoal) */
+      --color-base-100: 0 0 0; /* #000000 */
+      --color-base-200: 18 18 18; /* #121212 */
+      --color-base-300: 38 38 38; /* #262626 */
+      --color-base-content: 200 205 213; /* #C8CDD5 */
 
       /* Brand */
-      --color-primary: 96 165 250;      /* #60A5FA */
-      --color-primary-content: 255 255 255;
+      --color-primary: 59 130 246; /* #3B82F6 */
+      --color-primary-content: 241 245 249; /* #F1F5F9 */
 
-      --color-secondary: 163 163 163;   /* #A3A3A3 */
-      --color-secondary-content: 33 33 33;
+      --color-secondary: 142 142 147; /* #8E8E93 */
+      --color-secondary-content: 0 0 0;
 
-      --color-accent: 45 212 191;       /* #2DD4BF */
-      --color-accent-content: 17 17 17;
+      --color-accent: 45 212 191; /* #2DD4BF */
+      --color-accent-content: 0 0 0;
 
       /* Neutral */
-      --color-neutral: 236 236 241;     /* #ECECF1 */
-      --color-neutral-content: 33 33 33;
+      --color-neutral: 200 205 213; /* #C8CDD5 */
+      --color-neutral-content: 0 0 0;
 
       /* Semantic */
-      --color-info: 96 165 250;         /* #60A5FA */
-      --color-info-content: 17 17 17;
+      --color-info: 56 189 248; /* #38BDF8 */
+      --color-info-content: 0 0 0;
 
-      --color-success: 74 222 128;      /* #4ADE80 */
-      --color-success-content: 17 17 17;
+      --color-success: 74 222 128; /* #4ADE80 */
+      --color-success-content: 0 0 0;
 
-      --color-warning: 251 191 36;      /* #FBBF24 */
-      --color-warning-content: 17 17 17;
+      --color-warning: 251 191 36; /* #FBBF24 */
+      --color-warning-content: 0 0 0;
 
-      --color-error: 248 113 113;       /* #F87171 */
+      --color-error: 248 113 113; /* #F87171 */
       --color-error-content: 255 255 255;
-
-      /* Extras */
-      --color-border: 64 64 64;         /* #404040 */
-      --color-muted: 47 47 47;          /* #2F2F2F */
-      --color-placeholder: 115 115 115; /* #737373 */
     }
   }
 }

@@ -39,11 +39,7 @@ export default function ScreenHeader({
           activeOpacity={0.7}
           className="w-10 h-10 rounded-full bg-base-200/80 items-center justify-center mr-3 border border-base-300/10 shadow-sm"
         >
-          <Ionicons
-            name="arrow-back"
-            color={colors.baseContent}
-            size={20}
-          />
+          <Ionicons name="arrow-back" color={colors.baseContent} size={20} />
         </TouchableOpacity>
         <View className="flex-1">
           <Txt variant="md" className="text-base-content" numberOfLines={1}>

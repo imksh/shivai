@@ -136,7 +136,12 @@ export default function AnimatedHeader({
                 style={styles.backgroundImage}
                 resizeMode="cover"
               />
-              <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.4)' }]} />
+              <View
+                style={[
+                  StyleSheet.absoluteFill,
+                  { backgroundColor: "rgba(0,0,0,0.4)" },
+                ]}
+              />
             </>
           ) : (
             <View className="w-full h-full items-center justify-center bg-primary/20 pt-10">
@@ -250,12 +255,14 @@ export default function AnimatedHeader({
       <View style={[styles.buttonsContainer, { top: insets.top + 10 }]}>
         <TouchableOpacity
           onPress={onBack}
-          className={`w-10 h-10 rounded-full items-center justify-center ${isDarkBg ? 'bg-black/40' : ''}`}
+          className={`w-10 h-10 rounded-full items-center justify-center ${isDarkBg ? "bg-black/40" : ""}`}
         >
           <Ionicons name="arrow-back" size={22} color={dynamicTextColor} />
         </TouchableOpacity>
         <View className="flex-row gap-2">
-          {typeof rightActions === "function" ? rightActions(dynamicTextColor) : rightActions}
+          {typeof rightActions === "function"
+            ? rightActions(dynamicTextColor)
+            : rightActions}
         </View>
       </View>
     </View>

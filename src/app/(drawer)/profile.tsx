@@ -1,26 +1,58 @@
 import React, { useState } from "react";
-import { View, TouchableOpacity, TextInput } from "react-native";
+import { View, TouchableOpacity, TextInput, Linking } from "react-native";
+import * as WebBrowser from "expo-web-browser";
 import { useColorScheme } from "nativewind";
 import { Colors } from "../../constants/Colors";
 import { Ionicons } from "@expo/vector-icons";
 import { Txt } from "../../components/common/Typography";
+import {
+  SettingRow,
+  SectionHeader,
+  SettingDivider,
+} from "../../components/common/SettingRow";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import Avatar from "@/components/ui/data-display/Avatar";
+import DefaultProfileImage from "@/assets/images/logo/profile.jpg";
 
 import Switch from "@/components/ui/inputs/Switch";
 import Card from "@/components/ui/data-display/Card";
 import Badge from "@/components/ui/data-display/Badge";
 import * as ImagePicker from "expo-image-picker";
+import * as FileSystem from "expo-file-system/legacy";
 import { useProfileStore } from "../../store/useProfileStore";
 import { useChatStore } from "../../store/useChatStore";
-import { useModelStore } from "../../store/useModelStore";
+import {
+  type LocalAiPerformanceMode,
+  useModelStore,
+} from "../../store/useModelStore";
 import { useDocumentStore } from "../../store/useDocumentStore";
+import {
+  type CloudAiProvider,
+  maskApiKey,
+  useCloudAiStore,
+} from "../../store/useCloudAiStore";
+import { CLOUD_PROVIDER_META } from "../../services/cloudAi.service";
+import CloudAiKeyModal from "../../components/settings/CloudAiKeyModal";
+import AiKeyGuideModal from "../../components/settings/AiKeyGuideModal";
+import AppLogsModal from "../../components/settings/AppLogsModal";
+import Drawer from "../../components/ui/Drawer";
+import Button from "../../components/ui/buttons/Button";
+import { useLogStore } from "../../store/useLogStore";
+import { useLanguageStore } from "../../store/useLanguageStore";
+import {
+  LOCK_DURATION_VALUES,
+  useSecurityStore,
+} from "../../store/useSecurityStore";
+import {
+  authenticateAsync,
+  isBiometricSupported,
+} from "../../services/biometric.service";
+import { SUPPORTED_LANGUAGES, translate } from "../../i18n";
 import { toast } from "../../utils/toast";
 import ConfirmationToast from "../../components/common/ConfirmationToast";
 
 import InfinityAnimation from "@/assets/animations/infinity.json";
 import LottieView from "lottie-react-native";
-import Divider from "@/components/ui/layout/Divider";
 import ScrollContainer from "@/components/ui/layout/ScrollContainer";
 
 const Profile = () => {
@@ -28,8 +60,17 @@ const Profile = () => {
   const colors = Colors[colorScheme ?? "light"];
   const { profile, updateProfile } = useProfileStore();
   const { clearAllSessions } = useChatStore();
-  const { clearAllModels } = useModelStore();
+  const { clearAllModels, performanceMode, setPerformanceMode } =
+    useModelStore();
   const { clearAllDocuments } = useDocumentStore();
+  const {
+    mode: aiMode,
+    activeProvider,
+    apiKeys,
+    selectedModels,
+    setMode: setAiMode,
+    clearAllCloudConfig,
+  } = useCloudAiStore();
 
   const [isEditing, setIsEditing] = useState(false);
   const [editName, setEditName] = useState(profile.name);
@@ -38,6 +79,77 @@ const Profile = () => {
   const [confirmAction, setConfirmAction] = useState<
     "clear_chats" | "reset_app" | "clear_docs" | null
   >(null);
+  const [isCloudKeyModalOpen, setIsCloudKeyModalOpen] = useState(false);
+  const [isKeyGuideModalOpen, setIsKeyGuideModalOpen] = useState(false);
+  const [isLogsModalOpen, setIsLogsModalOpen] = useState(false);
+  const [isLanguageDrawerOpen, setIsLanguageDrawerOpen] = useState(false);
+  const [isLockDurationDrawerOpen, setIsLockDurationDrawerOpen] =
+    useState(false);
+  const [isSpeedDrawerOpen, setIsSpeedDrawerOpen] = useState(false);
+  const [isTogglingLock, setIsTogglingLock] = useState(false);
+  const [guideProvider, setGuideProvider] =
+    useState<CloudAiProvider>(activeProvider);
+  const logs = useLogStore((s) => s.logs);
+  const errorLogCount = logs.filter((l) => l.level === "error").length;
+  const language = useLanguageStore((s) => s.language);
+  const setLanguage = useLanguageStore((s) => s.setLanguage);
+  const {
+    isBiometricEnabled,
+    lockDuration,
+    setBiometricEnabled,
+    setLockDuration,
+    clearSecurityConfig,
+  } = useSecurityStore();
+
+  const formatDurationLabel = (minutes: number): string => {
+    if (minutes === 0) return translate("security.durationImmediate");
+    if (minutes === 1) return translate("security.durationOneMinute");
+    return translate("security.durationMultipleMinutes", { count: minutes });
+  };
+
+  const getSpeedModeLabel = (mode: LocalAiPerformanceMode): string => {
+    if (mode === "fast") return translate("profile.speedFast");
+    if (mode === "quality") return translate("profile.speedQuality");
+    return translate("profile.speedBalanced");
+  };
+
+  const handleToggleAppLock = async (nextEnabled: boolean) => {
+    if (isTogglingLock) return;
+    if (!nextEnabled) {
+      setBiometricEnabled(false);
+      toast.info(translate("security.appLockDisabledToast"));
+      return;
+    }
+
+    setIsTogglingLock(true);
+    try {
+      const supported = await isBiometricSupported();
+      if (!supported) {
+        toast.error(translate("security.unsupportedError"));
+        return;
+      }
+
+      const verified = await authenticateAsync({
+        promptMessage: translate("security.enablePrompt"),
+        fallbackLabel: translate("security.fallbackLabel"),
+        cancelLabel: translate("common.cancel"),
+      });
+
+      if (!verified) {
+        toast.error(translate("security.authFailedError"));
+        return;
+      }
+
+      setBiometricEnabled(true);
+      toast.success(translate("security.appLockEnabledToast"));
+    } finally {
+      setIsTogglingLock(false);
+    }
+  };
+
+  const activeCloudKey = apiKeys[activeProvider];
+  const activeCloudMeta = CLOUD_PROVIDER_META[activeProvider];
+  const isCloudModeActive = aiMode === "cloud" && Boolean(activeCloudKey);
 
   const handleToggleTheme = () => {
     const newTheme = colorScheme === "dark" ? "light" : "dark";
@@ -55,11 +167,23 @@ const Profile = () => {
       });
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
-        updateProfile({ imageUri: result.assets[0].uri });
-        toast.success("Profile picture updated!");
+        const pickedUri = result.assets[0].uri;
+        let savedUri = pickedUri;
+        if (FileSystem.documentDirectory) {
+          try {
+            const ext = pickedUri.split(".").pop()?.split("?")[0] || "jpg";
+            const destUri = `${FileSystem.documentDirectory}profile-avatar-${Date.now()}.${ext}`;
+            await FileSystem.copyAsync({ from: pickedUri, to: destUri });
+            savedUri = destUri;
+          } catch {
+            savedUri = pickedUri;
+          }
+        }
+        updateProfile({ imageUri: savedUri });
+        toast.success(translate("profile.pictureUpdated"));
       }
     } catch {
-      toast.error("Failed to pick image");
+      toast.error(translate("profile.pictureFailed"));
     }
   };
 
@@ -67,82 +191,94 @@ const Profile = () => {
     if (!editName.trim()) return;
     updateProfile({ name: editName.trim() });
     setIsEditing(false);
-    toast.success("Profile updated!");
+    toast.success(translate("profile.profileUpdated"));
   };
 
   const handleSaveAiName = () => {
     if (!editAiName.trim()) return;
     updateProfile({ aiName: editAiName.trim() });
     setIsEditingAiName(false);
-    toast.success("AI Name updated!");
+    toast.success(translate("profile.aiNameUpdated"));
   };
-
-  const defaultAvatar =
-    "https://res.cloudinary.com/ddwijawuc/image/upload/v1784397422/Screenshot_2026-07-18_at_11.26.53_PM_mubmqa.png";
 
   return (
     <View className="flex-1 bg-base-100">
       <ScrollContainer
-        className="flex-1 px-4 pt-4"
+        className="flex-1 px-4 pt-3"
         showsVerticalScrollIndicator={false}
       >
-        {/* Profile Card */}
-        <Card className="p-6 rounded-3xl items-center border border-base-300 mb-6 bg-base-200 ">
-          <View className="relative mb-4">
-            <View className="w-28 h-28 rounded-full border-4 border-base-100  overflow-hidden items-center justify-center bg-primary/20">
-              <Avatar url={profile.imageUri || defaultAvatar} size={100} />
+        {/* Profile Hero Card */}
+        <Card className="p-5 rounded-3xl items-center border border-base-300 mb-2 bg-base-200">
+          <View className="relative mb-3">
+            <View className="w-24 h-24 rounded-full border-4 border-base-100 overflow-hidden items-center justify-center bg-primary/20">
+              <Avatar
+                url={profile.imageUri}
+                fallbackSource={DefaultProfileImage}
+                name={profile.name}
+                size={92}
+              />
             </View>
             <TouchableOpacity
               onPress={handlePickImage}
-              className="absolute bottom-0 right-0 bg-primary p-2.5 rounded-full border-2 border-base-100 "
+              className="absolute bottom-0 right-0 bg-primary p-2 rounded-full border-2 border-base-100"
               activeOpacity={0.8}
             >
-              <Ionicons name="camera" size={18} color={colors.primaryContent} />
+              <Ionicons name="camera" size={16} color={colors.primaryContent} />
             </TouchableOpacity>
           </View>
 
           {/* User Name & Inline Edit */}
           <View className="items-center w-full">
             {isEditing ? (
-              <View className="w-full flex-row items-center justify-center space-x-2 my-2">
+              <View className="w-full flex-row items-center justify-center my-1">
                 <TextInput
                   value={editName}
                   onChangeText={setEditName}
-                  className="bg-base-100 text-base-content text-lg font-bold px-4 py-2 rounded-xl border border-primary text-center flex-1 max-w-[220px]"
+                  className="bg-base-100 text-base-content text-base font-bold px-4 py-2 rounded-xl border border-primary text-center flex-1 max-w-[220px]"
                   autoFocus
+                  onSubmitEditing={handleSave}
                 />
                 <TouchableOpacity
                   onPress={handleSave}
-                  className="bg-primary p-2.5 rounded-xl ml-2"
+                  className="bg-primary p-2 rounded-xl ml-2"
                 >
                   <Ionicons
                     name="checkmark"
-                    size={20}
+                    size={18}
                     color={colors.primaryContent}
                   />
                 </TouchableOpacity>
               </View>
             ) : (
               <TouchableOpacity
-                onPress={() => setIsEditing(true)}
-                className="flex-row items-center justify-center my-1 space-x-2"
+                onPress={() => {
+                  setEditName(profile.name);
+                  setIsEditing(true);
+                }}
+                className="flex-row items-center justify-center my-1"
               >
-                <Txt variant="2xl" weight="bold" className="text-base-content">
+                <Txt variant="xl" weight="bold" className="text-base-content">
                   {profile.name}
                 </Txt>
                 <Ionicons
-                  name="pencil"
-                  size={18}
+                  name="create-outline"
+                  size={16}
                   color={colors.secondary}
-                  className="ml-2"
+                  style={{ marginLeft: 6 }}
                 />
               </TouchableOpacity>
             )}
 
-            <View className="flex-row items-center mt-2">
+            <View className="flex-row items-center mt-1.5">
               <Badge
-                label="100% Offline & Local"
-                variant="success"
+                label={
+                  isCloudModeActive
+                    ? translate("profile.cloudBadge", {
+                        provider: activeCloudMeta.shortLabel,
+                      })
+                    : translate("profile.offlineBadge")
+                }
+                variant={isCloudModeActive ? "info" : "success"}
                 soft
                 size="sm"
               />
@@ -151,273 +287,746 @@ const Profile = () => {
         </Card>
 
         {/* Preferences Section */}
-        <Txt
-          variant="sm"
-          weight="semibold"
-          className="text-secondary uppercase mb-3 px-1"
-        >
-          Preferences
-        </Txt>
-
-        <Card className="rounded-2xl p-4 mb-6 border border-base-300 bg-base-200">
-          <View className="flex-row items-center justify-between py-1">
-            <View className="flex-row items-center">
-              <View className="w-10 h-10 rounded-xl bg-base-100 items-center justify-center mr-3">
+        <SectionHeader title={translate("profile.preferencesSection")} />
+        <View className="bg-base-200 rounded-2xl overflow-hidden border border-base-300">
+          <SettingRow
+            icon={colorScheme === "dark" ? "moon" : "sunny"}
+            iconColor={colors.primary}
+            iconBg={`${colors.primary}18`}
+            label={translate("profile.darkMode")}
+            subtitle={translate("profile.darkModeDesc")}
+            onPress={handleToggleTheme}
+            rightElement={
+              <Switch
+                checked={colorScheme === "dark"}
+                onChange={handleToggleTheme}
+              />
+            }
+          />
+          <SettingDivider />
+          <SettingRow
+            icon="language-outline"
+            iconColor={colors.primary}
+            iconBg={`${colors.primary}18`}
+            label={translate("profile.language")}
+            subtitle={translate("profile.languageDesc")}
+            onPress={() => setIsLanguageDrawerOpen(true)}
+            rightElement={
+              <View className="flex-row items-center gap-1.5">
+                <Badge
+                  size="sm"
+                  variant="primary"
+                  soft
+                  label={
+                    language === "hi"
+                      ? translate("profile.languageNameHi")
+                      : translate("profile.languageNameEn")
+                  }
+                />
                 <Ionicons
-                  name={colorScheme === "dark" ? "moon" : "sunny"}
-                  size={20}
-                  color={colors.primary}
+                  name="chevron-forward"
+                  size={16}
+                  color={colors.baseContent}
+                  style={{ opacity: 0.3 }}
                 />
               </View>
-              <View>
-                <Txt variant="md" weight="semibold">
-                  Dark Mode
-                </Txt>
-                <Txt variant="sm" className="text-secondary">
-                  Toggle app color theme
-                </Txt>
-              </View>
-            </View>
-            <Switch
-              checked={colorScheme === "dark"}
-              onChange={handleToggleTheme}
-            />
-          </View>
-        </Card>
+            }
+          />
+          <SettingDivider />
+          <SettingRow
+            icon="lock-closed-outline"
+            iconColor={colors.primary}
+            iconBg={`${colors.primary}18`}
+            label={translate("security.appLock")}
+            subtitle={translate("security.appLockDesc")}
+            disabled={isTogglingLock}
+            onPress={() => void handleToggleAppLock(!isBiometricEnabled)}
+            rightElement={
+              <Switch
+                checked={isBiometricEnabled}
+                onChange={(next) => void handleToggleAppLock(next)}
+              />
+            }
+          />
+          {isBiometricEnabled && (
+            <>
+              <SettingDivider />
+              <SettingRow
+                icon="timer-outline"
+                iconColor={colors.primary}
+                iconBg={`${colors.primary}18`}
+                label={translate("security.autoLock")}
+                subtitle={translate("security.autoLockDesc")}
+                onPress={() => setIsLockDurationDrawerOpen(true)}
+                rightElement={
+                  <View className="flex-row items-center gap-1.5">
+                    <Badge
+                      size="sm"
+                      variant="primary"
+                      soft
+                      label={
+                        lockDuration === 0
+                          ? translate("security.durationImmediate")
+                          : translate("security.durationMinutes", {
+                              count: lockDuration,
+                            })
+                      }
+                    />
+                    <Ionicons
+                      name="chevron-forward"
+                      size={16}
+                      color={colors.baseContent}
+                      style={{ opacity: 0.3 }}
+                    />
+                  </View>
+                }
+              />
+            </>
+          )}
+        </View>
 
         {/* AI Settings Section */}
-        <Txt
-          variant="sm"
-          weight="semibold"
-          className="text-secondary uppercase mb-3 px-1"
-        >
-          AI Settings
-        </Txt>
-
-        <Card className="rounded-2xl p-4 mb-6 border border-base-300 bg-base-200">
-          <View className="flex-row items-center justify-between py-1">
-            <View className="flex-row items-center flex-1 pr-2">
-              <View className="w-10 h-10 rounded-xl bg-base-100 items-center justify-center mr-3">
+        <SectionHeader title={translate("profile.aiSettingsSection")} />
+        <View className="bg-base-200 rounded-2xl overflow-hidden border border-base-300">
+          <SettingRow
+            icon="cloud-outline"
+            iconColor={colors.primary}
+            iconBg={`${colors.primary}18`}
+            label={translate("profile.useCloudAi")}
+            subtitle={
+              isCloudModeActive
+                ? translate("profile.useCloudAiActive", {
+                    provider: activeCloudMeta.shortLabel,
+                    model:
+                      selectedModels[activeProvider] ||
+                      activeCloudMeta.defaultModel,
+                  })
+                : translate("profile.useCloudAiInactive")
+            }
+            rightElement={
+              <Switch
+                checked={isCloudModeActive}
+                onChange={(next) => {
+                  if (next && !activeCloudKey) {
+                    setIsCloudKeyModalOpen(true);
+                    return;
+                  }
+                  setAiMode(next ? "cloud" : "local");
+                  toast.success(
+                    next
+                      ? translate("profile.switchedToCloud", {
+                          provider: activeCloudMeta.shortLabel,
+                        })
+                      : translate("profile.switchedToLocal"),
+                  );
+                }}
+              />
+            }
+          />
+          <SettingDivider />
+          <SettingRow
+            icon="key-outline"
+            iconColor={colors.primary}
+            iconBg={`${colors.primary}18`}
+            label={translate("profile.cloudKeyTitle")}
+            subtitle={
+              activeCloudKey
+                ? `${activeCloudMeta.name} (${maskApiKey(activeCloudKey)})`
+                : translate("profile.cloudKeyEmpty")
+            }
+            onPress={() => setIsCloudKeyModalOpen(true)}
+            rightElement={
+              <View className="flex-row items-center gap-1.5">
+                <Badge
+                  size="sm"
+                  variant={activeCloudKey ? "success" : "neutral"}
+                  soft
+                  label={
+                    activeCloudKey
+                      ? activeCloudMeta.shortLabel
+                      : translate("common.notSet")
+                  }
+                />
                 <Ionicons
-                  name={"globe-outline"}
-                  size={20}
-                  color={colors.primary}
+                  name="chevron-forward"
+                  size={16}
+                  color={colors.baseContent}
+                  style={{ opacity: 0.3 }}
                 />
               </View>
-              <View className="flex-1">
-                <Txt variant="md" weight="semibold">
-                  Web Search (RAG)
-                </Txt>
-                <Txt variant="sm" className="text-secondary" numberOfLines={2}>
-                  Allow local AI to search the web for better answers
-                </Txt>
-              </View>
-            </View>
-            <Switch
-              checked={profile.useWebSearch}
-              onChange={() =>
-                updateProfile({ useWebSearch: !profile.useWebSearch })
-              }
-            />
-          </View>
-
-          <Divider />
-
-          <View className="py-1">
-            <View className="flex-row items-center flex-1 pr-2 mb-2">
-              <View className="w-10 h-10 rounded-xl bg-base-100 items-center justify-center mr-3">
+            }
+          />
+          <SettingDivider />
+          <SettingRow
+            icon="help-circle-outline"
+            iconColor={colors.info}
+            iconBg={`${colors.info}18`}
+            label={translate("profile.howToGetKey")}
+            onPress={() => {
+              setGuideProvider(activeProvider);
+              setIsKeyGuideModalOpen(true);
+            }}
+          />
+          <SettingDivider />
+          <SettingRow
+            icon="speedometer-outline"
+            iconColor={colors.primary}
+            iconBg={`${colors.primary}18`}
+            label={translate("profile.speedMode")}
+            subtitle={translate("profile.speedModeDesc")}
+            onPress={() => setIsSpeedDrawerOpen(true)}
+            rightElement={
+              <View className="flex-row items-center gap-1.5">
+                <Badge
+                  size="sm"
+                  variant="primary"
+                  soft
+                  label={getSpeedModeLabel(performanceMode)}
+                />
                 <Ionicons
-                  name={"color-wand-outline"}
-                  size={20}
-                  color={colors.primary}
+                  name="chevron-forward"
+                  size={16}
+                  color={colors.baseContent}
+                  style={{ opacity: 0.3 }}
                 />
               </View>
-              <View className="flex-1">
-                <Txt variant="md" weight="semibold">
-                  AI Name
-                </Txt>
-                <Txt variant="sm" className="text-secondary" numberOfLines={2}>
-                  Customize the name of your AI assistant
-                </Txt>
-              </View>
-            </View>
-            
-            {isEditingAiName ? (
-              <View className="flex-row items-center space-x-2 mt-2">
-                <TextInput
-                  value={editAiName}
-                  onChangeText={setEditAiName}
-                  className="bg-base-100 text-base-content text-md px-4 py-2 rounded-xl border border-primary flex-1"
-                  autoFocus
-                  placeholder="Enter AI name..."
-                />
-                <TouchableOpacity
-                  onPress={handleSaveAiName}
-                  className="bg-primary p-3 rounded-xl ml-2"
-                >
-                  <Ionicons name="checkmark" size={20} color={colors.primaryContent} />
-                </TouchableOpacity>
-              </View>
-            ) : (
+            }
+          />
+          <SettingDivider />
+          <SettingRow
+            icon="globe-outline"
+            iconColor={colors.primary}
+            iconBg={`${colors.primary}18`}
+            label={translate("profile.webSearch")}
+            subtitle={translate("profile.webSearchDesc")}
+            onPress={() =>
+              updateProfile({ useWebSearch: !profile.useWebSearch })
+            }
+            rightElement={
+              <Switch
+                checked={profile.useWebSearch}
+                onChange={() =>
+                  updateProfile({ useWebSearch: !profile.useWebSearch })
+                }
+              />
+            }
+          />
+          <SettingDivider />
+          <SettingRow
+            icon="color-wand-outline"
+            iconColor={colors.primary}
+            iconBg={`${colors.primary}18`}
+            label={translate("profile.aiName")}
+            subtitle={profile.aiName || "ShivAi"}
+            onPress={() => {
+              setEditAiName(profile.aiName || "ShivAi");
+              setIsEditingAiName((prev) => !prev);
+            }}
+          />
+          {isEditingAiName && (
+            <View className="px-4 pb-3 pt-1 flex-row items-center">
+              <TextInput
+                value={editAiName}
+                onChangeText={setEditAiName}
+                className="bg-base-100 text-base-content text-sm px-3.5 py-2.5 rounded-xl border border-primary flex-1"
+                autoFocus
+                placeholder={translate("profile.aiNamePlaceholder")}
+                placeholderTextColor={colors.secondary}
+                onSubmitEditing={handleSaveAiName}
+              />
               <TouchableOpacity
-                onPress={() => setIsEditingAiName(true)}
-                className="flex-row items-center justify-between bg-base-100 px-4 py-3 rounded-xl mt-2 border border-base-300"
+                onPress={handleSaveAiName}
+                className="bg-primary p-2.5 rounded-xl ml-2"
               >
-                <Txt variant="md" weight="semibold" className="text-base-content">
-                  {profile.aiName || "ShivAi"}
-                </Txt>
-                <Ionicons name="pencil" size={18} color={colors.secondary} />
+                <Ionicons
+                  name="checkmark"
+                  size={18}
+                  color={colors.primaryContent}
+                />
               </TouchableOpacity>
-            )}
-          </View>
-        </Card>
+            </View>
+          )}
+        </View>
 
         {/* Data & Storage Section */}
-        <Txt
-          variant="sm"
-          weight="semibold"
-          className="text-secondary uppercase mb-3 px-1"
-        >
-          Data & Storage
-        </Txt>
-
-        <Card className="rounded-2xl p-4 mb-6 border border-base-300 bg-base-200">
-          <TouchableOpacity
-            className="flex-row items-center py-3 border-b border-base-300"
+        <SectionHeader title={translate("profile.dataSection")} />
+        <View className="bg-base-200 rounded-2xl overflow-hidden border border-base-300">
+          <SettingRow
+            icon="trash-outline"
+            iconColor={colors.error}
+            iconBg={`${colors.error}18`}
+            label={translate("profile.clearChats")}
+            isDestructive
             onPress={() => setConfirmAction("clear_chats")}
-          >
-            <Ionicons name="trash-outline" size={22} color={colors.error} />
-            <Txt variant="md" className="ml-3 text-error font-semibold">
-              Clear All Chats
-            </Txt>
-          </TouchableOpacity>
-
-          <TouchableOpacity 
-            className="flex-row items-center py-3 border-b border-base-300"
+          />
+          <SettingDivider />
+          <SettingRow
+            icon="document-text-outline"
+            iconColor={colors.error}
+            iconBg={`${colors.error}18`}
+            label={translate("profile.deleteDocs")}
+            isDestructive
             onPress={() => setConfirmAction("clear_docs")}
-          >
-            <Ionicons name="document-text-outline" size={22} color={colors.error} />
-            <Txt variant="md" className="ml-3 text-error font-semibold">
-              Delete Imported Documents
-            </Txt>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            className="flex-row items-center py-3 mt-1"
+          />
+          <SettingDivider />
+          <SettingRow
+            icon="warning-outline"
+            iconColor={colors.error}
+            iconBg={`${colors.error}18`}
+            label={translate("profile.factoryReset")}
+            isDestructive
             onPress={() => setConfirmAction("reset_app")}
-          >
-            <Ionicons name="warning-outline" size={22} color={colors.error} />
-            <Txt variant="md" className="ml-3 text-error font-semibold">
-              Factory Reset App
-            </Txt>
-          </TouchableOpacity>
-        </Card>
+          />
+        </View>
 
-        {/* Local AI Engine & System Stats Section */}
-        <Txt
-          variant="sm"
-          weight="semibold"
-          className="text-secondary uppercase mb-3 px-1"
-        >
-          System & Engine Info
-        </Txt>
-
-        <Card className="rounded-2xl p-4 mb-8 border border-base-300 bg-base-200">
-          <View className="flex-row items-center justify-between py-2 border-b border-base-300">
-            <View className="flex-row items-center">
-              <Ionicons
-                name="hardware-chip-outline"
-                size={20}
-                color={colors.secondary}
-              />
-              <Txt variant="md" className="ml-3 text-secondary">
-                AI Engine
+        {/* System & Engine Info Section */}
+        <SectionHeader title={translate("profile.systemSection")} />
+        <View className="bg-base-200 rounded-2xl overflow-hidden border border-base-300">
+          <SettingRow
+            icon="hardware-chip-outline"
+            iconColor={colors.secondary}
+            iconBg={`${colors.secondary}18`}
+            label={translate("profile.aiEngine")}
+            showChevron={false}
+            rightElement={
+              <Txt variant="xs" weight="semibold" className="text-base-content">
+                {isCloudModeActive
+                  ? translate("profile.aiEngineCloud", {
+                      provider: activeCloudMeta.name,
+                    })
+                  : translate("profile.aiEngineLocal")}
               </Txt>
-            </View>
-            <Txt variant="md" weight="semibold">
-              llama.rn (GGUF)
-            </Txt>
-          </View>
-
-          <View className="flex-row items-center justify-between py-2 border-b border-base-300">
-            <View className="flex-row items-center">
-              <Ionicons
-                name="cloud-offline-outline"
-                size={20}
-                color={colors.secondary}
+            }
+          />
+          <SettingDivider />
+          <SettingRow
+            icon={
+              isCloudModeActive ? "cloud-done-outline" : "cloud-offline-outline"
+            }
+            iconColor={isCloudModeActive ? colors.info : colors.success}
+            iconBg={`${isCloudModeActive ? colors.info : colors.success}18`}
+            label={translate("profile.networkStatus")}
+            showChevron={false}
+            rightElement={
+              <Badge
+                size="sm"
+                variant={isCloudModeActive ? "info" : "success"}
+                soft
+                label={
+                  isCloudModeActive
+                    ? translate("profile.networkCloud")
+                    : translate("profile.networkOffline")
+                }
               />
-              <Txt variant="md" className="ml-3 text-secondary">
-                Network Status
+            }
+          />
+          <SettingDivider />
+          <SettingRow
+            icon="information-circle-outline"
+            iconColor={colors.secondary}
+            iconBg={`${colors.secondary}18`}
+            label={translate("profile.appVersion")}
+            showChevron={false}
+            rightElement={
+              <Txt variant="xs" weight="semibold" className="text-secondary">
+                v1.0.0
               </Txt>
-            </View>
-            <Txt variant="md" weight="semibold" className="text-success">
-              Offline Ready
-            </Txt>
-          </View>
-
-          <View className="flex-row items-center justify-between py-2">
-            <View className="flex-row items-center">
-              <Ionicons
-                name="information-circle-outline"
-                size={20}
-                color={colors.secondary}
+            }
+          />
+          <SettingDivider />
+          <SettingRow
+            icon="terminal-outline"
+            iconColor={colors.primary}
+            iconBg={`${colors.primary}18`}
+            label={translate("profile.viewLogs")}
+            onPress={() => setIsLogsModalOpen(true)}
+            rightElement={
+              <View className="flex-row items-center gap-1.5">
+                <Badge
+                  size="sm"
+                  variant={errorLogCount > 0 ? "error" : "neutral"}
+                  soft
+                  label={
+                    errorLogCount > 0
+                      ? translate("profile.logsErrCount", {
+                          count: errorLogCount,
+                        })
+                      : `${logs.length}`
+                  }
+                />
+                <Ionicons
+                  name="chevron-forward"
+                  size={16}
+                  color={colors.baseContent}
+                  style={{ opacity: 0.3 }}
+                />
+              </View>
+            }
+          />
+          <SettingDivider />
+          <SettingRow
+            icon="lock-closed-outline"
+            iconColor={colors.primary}
+            iconBg={`${colors.primary}18`}
+            label={translate("security.appLock")}
+            subtitle={translate("security.appLockDesc")}
+            disabled={isTogglingLock}
+            onPress={() => void handleToggleAppLock(!isBiometricEnabled)}
+            rightElement={
+              <Switch
+                checked={isBiometricEnabled}
+                onChange={(next) => void handleToggleAppLock(next)}
               />
-              <Txt variant="md" className="ml-3 text-secondary">
-                App Version
-              </Txt>
-            </View>
-            <Txt variant="md" weight="semibold">
-              v1.0.0
-            </Txt>
-          </View>
-        </Card>
+            }
+          />
+          {isBiometricEnabled && (
+            <>
+              <SettingDivider />
+              <SettingRow
+                icon="timer-outline"
+                iconColor={colors.primary}
+                iconBg={`${colors.primary}18`}
+                label={translate("security.autoLock")}
+                subtitle={translate("security.autoLockDesc")}
+                onPress={() => setIsLockDurationDrawerOpen(true)}
+                rightElement={
+                  <View className="flex-row items-center gap-1.5">
+                    <Badge
+                      size="sm"
+                      variant="primary"
+                      soft
+                      label={
+                        lockDuration === 0
+                          ? translate("security.durationImmediate")
+                          : translate("security.durationMinutes", {
+                              count: lockDuration,
+                            })
+                      }
+                    />
+                    <Ionicons
+                      name="chevron-forward"
+                      size={16}
+                      color={colors.baseContent}
+                      style={{ opacity: 0.3 }}
+                    />
+                  </View>
+                }
+              />
+            </>
+          )}
+        </View>
 
-        <View className="items-center justify-center my-12">
+        <SectionHeader title={translate("profile.developerSection")} />
+        <View className="bg-base-200 rounded-2xl overflow-hidden border border-base-300 mb-4">
+          <SettingRow
+            icon="logo-github"
+            iconColor={colors.baseContent}
+            iconBg={`${colors.baseContent}14`}
+            label={translate("profile.developerLabel")}
+            subtitle="github.com/imksh"
+            onPress={() => {
+              const url = "https://github.com/imksh";
+              void WebBrowser.openBrowserAsync(url).catch(() =>
+                Linking.openURL(url).catch(() => {}),
+              );
+            }}
+            rightElement={
+              <Ionicons
+                name="open-outline"
+                size={16}
+                color={colors.baseContent}
+                style={{ opacity: 0.45 }}
+              />
+            }
+          />
+        </View>
+
+        <View className="items-center justify-center my-10">
           <LottieView
             source={InfinityAnimation}
             autoPlay
             loop
-            style={{ width: 100, height: 100 }}
+            style={{ width: 92, height: 92 }}
           />
-          <Txt variant="sm" className="text-secondary font-medium">
-            Built with ❤️ by karan sharma
+          <Txt
+            variant="sm"
+            className="text-secondary font-medium"
+            t="profile.builtWithLove"
+          >
+            Crafted with ❤️ | imksh
           </Txt>
         </View>
       </ScrollContainer>
 
-          {confirmAction && (
-            <ConfirmationToast
-              name={
-                confirmAction === "reset_app"
-                  ? "Reset Everything"
-                  : confirmAction === "clear_docs"
-                  ? "Delete Documents"
-                  : "Clear All Chats"
-              }
-              message={
-                confirmAction === "reset_app"
-                  ? "Are you sure you want to delete all chats and remove all downloaded models? This cannot be undone."
-                  : confirmAction === "clear_docs"
-                  ? "Are you sure you want to delete all imported documents? This cannot be undone."
-                  : "Are you sure you want to delete all chat history? This cannot be undone."
-              }
-              fun={() => {
-                if (confirmAction === "clear_chats") {
-                  clearAllSessions();
-                  toast.success("All chats cleared");
-                } else if (confirmAction === "clear_docs") {
-                  clearAllDocuments();
-                  toast.success("Imported documents deleted");
-                } else if (confirmAction === "reset_app") {
-                  clearAllSessions();
-                  clearAllDocuments();
-                  if (clearAllModels) clearAllModels();
-                  toast.success("App data reset successfully");
-                }
-              }}
-              setShow={() => setConfirmAction(null)}
-            />
-          )}
+      {confirmAction && (
+        <ConfirmationToast
+          name={
+            confirmAction === "reset_app"
+              ? translate("profile.confirmResetTitle")
+              : confirmAction === "clear_docs"
+                ? translate("profile.confirmDocsTitle")
+                : translate("profile.confirmChatsTitle")
+          }
+          message={
+            confirmAction === "reset_app"
+              ? translate("profile.confirmResetMsg")
+              : confirmAction === "clear_docs"
+                ? translate("profile.confirmDocsMsg")
+                : translate("profile.confirmChatsMsg")
+          }
+          fun={() => {
+            if (confirmAction === "clear_chats") {
+              clearAllSessions();
+              toast.success(translate("profile.chatsCleared"));
+            } else if (confirmAction === "clear_docs") {
+              clearAllDocuments();
+              toast.success(translate("profile.docsDeleted"));
+            } else if (confirmAction === "reset_app") {
+              clearAllSessions();
+              clearAllDocuments();
+              if (clearAllModels) clearAllModels();
+              clearAllCloudConfig();
+              clearSecurityConfig();
+              toast.success(translate("profile.appReset"));
+            }
+          }}
+          setShow={() => setConfirmAction(null)}
+        />
+      )}
+
+      <Drawer
+        isOpen={isLanguageDrawerOpen}
+        onClose={() => setIsLanguageDrawerOpen(false)}
+        heightPercent={0.4}
+        title={translate("profile.languageDrawerTitle")}
+        subtitle={translate("profile.languageDrawerSubtitle")}
+        titlePosition="left"
+        paddingHorizontal="px-5"
+        scrollContainer={false}
+        footer={
+          <Button
+            label={translate("common.close")}
+            variant="ghost"
+            isFullWidth
+            onPress={() => setIsLanguageDrawerOpen(false)}
+          />
+        }
+      >
+        <View className="gap-2.5 pt-1">
+          {SUPPORTED_LANGUAGES.map((lang) => {
+            const isSelected = language === lang.code;
+            return (
+              <TouchableOpacity
+                key={lang.code}
+                onPress={() => {
+                  setLanguage(lang.code);
+                  setIsLanguageDrawerOpen(false);
+                  toast.success(
+                    translate("profile.languageUpdated", {
+                      language: lang.nativeLabel,
+                    }),
+                  );
+                }}
+                className={`flex-row items-center justify-between p-4 rounded-2xl border ${
+                  isSelected
+                    ? "bg-primary/15 border-primary"
+                    : "bg-base-200 border-base-300"
+                }`}
+              >
+                <View>
+                  <Txt
+                    variant="md"
+                    weight="bold"
+                    style={{
+                      color: isSelected ? colors.primary : colors.baseContent,
+                    }}
+                  >
+                    {lang.nativeLabel}
+                  </Txt>
+                  <Txt variant="xs" className="text-secondary mt-0.5">
+                    {lang.label}
+                  </Txt>
+                </View>
+                {isSelected && (
+                  <Ionicons
+                    name="checkmark-circle"
+                    size={22}
+                    color={colors.primary}
+                  />
+                )}
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      </Drawer>
+
+      <Drawer
+        isOpen={isLockDurationDrawerOpen}
+        onClose={() => setIsLockDurationDrawerOpen(false)}
+        heightPercent={0.58}
+        title={translate("security.durationDrawerTitle")}
+        subtitle={translate("security.durationDrawerSubtitle")}
+        titlePosition="left"
+        paddingHorizontal="px-5"
+        scrollContainer
+        footer={
+          <Button
+            label={translate("common.close")}
+            variant="ghost"
+            isFullWidth
+            onPress={() => setIsLockDurationDrawerOpen(false)}
+          />
+        }
+      >
+        <View className="gap-2.5 pt-1 pb-2">
+          {LOCK_DURATION_VALUES.map((durationVal) => {
+            const isSelected = lockDuration === durationVal;
+            const durationLabel = formatDurationLabel(durationVal);
+            return (
+              <TouchableOpacity
+                key={durationVal}
+                onPress={() => {
+                  setLockDuration(durationVal);
+                  setIsLockDurationDrawerOpen(false);
+                  toast.success(
+                    translate("security.durationUpdatedToast", {
+                      label: durationLabel,
+                    }),
+                  );
+                }}
+                className={`flex-row items-center justify-between p-4 rounded-2xl border ${
+                  isSelected
+                    ? "bg-primary/15 border-primary"
+                    : "bg-base-200 border-base-300"
+                }`}
+              >
+                <Txt
+                  variant="md"
+                  weight="semibold"
+                  style={{
+                    color: isSelected ? colors.primary : colors.baseContent,
+                  }}
+                >
+                  {durationLabel}
+                </Txt>
+                {isSelected && (
+                  <Ionicons
+                    name="checkmark-circle"
+                    size={22}
+                    color={colors.primary}
+                  />
+                )}
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      </Drawer>
+
+      <Drawer
+        isOpen={isSpeedDrawerOpen}
+        onClose={() => setIsSpeedDrawerOpen(false)}
+        heightPercent={0.55}
+        title={translate("profile.speedDrawerTitle")}
+        subtitle={translate("profile.speedDrawerSubtitle")}
+        titlePosition="left"
+        paddingHorizontal="px-5"
+        scrollContainer
+        footer={
+          <Button
+            label={translate("common.close")}
+            variant="ghost"
+            isFullWidth
+            onPress={() => setIsSpeedDrawerOpen(false)}
+          />
+        }
+      >
+        <View className="gap-2.5 pt-1 pb-2">
+          {(
+            [
+              {
+                id: "fast",
+                title: translate("profile.speedFast"),
+                desc: translate("profile.speedFastDesc"),
+              },
+              {
+                id: "balanced",
+                title: translate("profile.speedBalanced"),
+                desc: translate("profile.speedBalancedDesc"),
+              },
+              {
+                id: "quality",
+                title: translate("profile.speedQuality"),
+                desc: translate("profile.speedQualityDesc"),
+              },
+            ] as const
+          ).map((opt) => {
+            const isSelected = performanceMode === opt.id;
+            return (
+              <TouchableOpacity
+                key={opt.id}
+                onPress={() => {
+                  setPerformanceMode(opt.id);
+                  setIsSpeedDrawerOpen(false);
+                  toast.success(
+                    translate("profile.speedUpdatedToast", {
+                      mode: opt.title,
+                    }),
+                  );
+                }}
+                className={`flex-row items-center justify-between p-4 rounded-2xl border ${
+                  isSelected
+                    ? "bg-primary/15 border-primary"
+                    : "bg-base-200 border-base-300"
+                }`}
+              >
+                <View className="flex-1 pr-3">
+                  <Txt
+                    variant="md"
+                    weight="bold"
+                    style={{
+                      color: isSelected ? colors.primary : colors.baseContent,
+                    }}
+                  >
+                    {opt.title}
+                  </Txt>
+                  <Txt variant="xs" className="text-secondary mt-0.5 leading-4">
+                    {opt.desc}
+                  </Txt>
+                </View>
+                {isSelected && (
+                  <Ionicons
+                    name="checkmark-circle"
+                    size={22}
+                    color={colors.primary}
+                  />
+                )}
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      </Drawer>
+
+      <CloudAiKeyModal
+        isOpen={isCloudKeyModalOpen}
+        onClose={() => setIsCloudKeyModalOpen(false)}
+        onOpenGuide={(prov) => {
+          setGuideProvider(prov);
+          setIsCloudKeyModalOpen(false);
+          setIsKeyGuideModalOpen(true);
+        }}
+      />
+
+      <AiKeyGuideModal
+        isOpen={isKeyGuideModalOpen}
+        onClose={() => setIsKeyGuideModalOpen(false)}
+        provider={guideProvider}
+        onChangeProvider={setGuideProvider}
+      />
+
+      <AppLogsModal
+        isOpen={isLogsModalOpen}
+        onClose={() => setIsLogsModalOpen(false)}
+      />
     </View>
   );
 };

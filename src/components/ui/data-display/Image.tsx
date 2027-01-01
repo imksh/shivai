@@ -12,14 +12,31 @@ export interface ImageProps extends Omit<ExpoImageProps, "source"> {
   height?: DimensionValue;
 }
 
-export default function Image({ style, src, source, width, height, ...props }: ImageProps) {
+export default function Image({
+  style,
+  src,
+  source,
+  width,
+  height,
+  ...props
+}: ImageProps) {
   const { colorScheme } = useColorScheme();
   const theme = Colors[colorScheme ?? "light"];
   const [isLoading, setIsLoading] = React.useState(true);
   const [hasError, setHasError] = React.useState(false);
 
   return (
-    <View style={[{ overflow: "hidden", backgroundColor: "transparent", width: width, height: height }, style]}>
+    <View
+      style={[
+        {
+          overflow: "hidden",
+          backgroundColor: "transparent",
+          width: width,
+          height: height,
+        },
+        style,
+      ]}
+    >
       <ExpoImage
         source={src ? (typeof src === "string" ? { uri: src } : src) : source}
         style={{ width: "100%", height: "100%" }}
@@ -30,11 +47,21 @@ export default function Image({ style, src, source, width, height, ...props }: I
         {...props}
       />
       {(isLoading || hasError) && (
-        <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center" }}>
+        <View
+          style={{
+            position: "absolute",
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
           {isLoading ? (
             <ActivityIndicator color={theme.primary} />
           ) : (
-             props.fallbackIcon
+            props.fallbackIcon
           )}
         </View>
       )}

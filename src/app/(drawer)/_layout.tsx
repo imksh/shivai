@@ -3,7 +3,6 @@ import { useColorScheme } from "nativewind";
 import { Colors } from "../../constants/Colors";
 import {
   View,
-  Image,
   TouchableOpacity,
   Modal,
   TextInput,
@@ -18,15 +17,24 @@ import { Txt } from "../../components/common/Typography";
 import { toast } from "@/utils/toast";
 import { aiService } from "../../services/ai.service";
 import { documentDirectory } from "expo-file-system/legacy";
-import BottomModal from "../../components/ui/BottomModal";
+import CustomDrawer from "../../components/ui/Drawer";
+import Button from "../../components/ui/buttons/Button";
 import { useModelStore } from "../../store/useModelStore";
 import { usePersonalizationStore } from "../../store/usePersonalizationStore";
 import { usePromptStore } from "../../store/usePromptStore";
-
+import { useCloudAiStore } from "../../store/useCloudAiStore";
+import { useLanguageStore } from "../../store/useLanguageStore";
+import { useGoogleSearchStore } from "../../store/useGoogleSearchStore";
+import { translate } from "../../i18n";
+import Avatar from "@/components/ui/data-display/Avatar";
+import DefaultProfileImage from "@/assets/images/logo/profile.jpg";
+import { GoogleSearchModal } from "../../components/search/GoogleSearchModal";
+import Searchbar from "@/components/ui/inputs/SearchBar";
 
 function CustomDrawerContent(props: any) {
   const { colorScheme } = useColorScheme();
   const colors = Colors[colorScheme ?? "light"];
+  useLanguageStore((s) => s.language);
   const profile = useProfileStore((state) => state?.profile);
 
   const {
@@ -39,15 +47,28 @@ function CustomDrawerContent(props: any) {
     createSession,
   } = useChatStore((state) => state || {});
   const activeModelId = useModelStore((state) => state?.activeModelId);
+  const performanceMode = useModelStore((state) => state.performanceMode);
+  const aiMode = useCloudAiStore((state) => state.mode);
+  const activeCloudProvider = useCloudAiStore((state) => state.activeProvider);
+  const hasCloudKey = useCloudAiStore((state) =>
+    Boolean(state.apiKeys[state.activeProvider]),
+  );
 
   useEffect(() => {
     const autoLoadModel = async () => {
-      if (activeModelId && !aiService.isLoaded) {
+      if (aiMode === "cloud" && hasCloudKey) {
+        if (aiService.isLoaded) {
+          await aiService.release();
+          useModelStore.getState().setIsModelLoaded(false);
+        }
+        return;
+      }
+      if (activeModelId) {
         try {
           console.log("[AutoLoad] Initializing model on startup...");
           const fileUri = `${documentDirectory}${activeModelId}.gguf`;
           useModelStore.getState().setIsModelLoaded(false);
-          await aiService.loadModel(fileUri);
+          await aiService.loadModel(fileUri, performanceMode);
           useModelStore.getState().setIsModelLoaded(true);
         } catch (e) {
           console.error("Auto load failed", e);
@@ -56,7 +77,13 @@ function CustomDrawerContent(props: any) {
       }
     };
     autoLoadModel();
-  }, [activeModelId]);
+  }, [
+    activeModelId,
+    performanceMode,
+    aiMode,
+    activeCloudProvider,
+    hasCloudKey,
+  ]);
 
   const [renameId, setRenameId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState("");
@@ -65,9 +92,16 @@ function CustomDrawerContent(props: any) {
   const [isSearchModalVisible, setIsSearchModalVisible] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
 
-  const searchedSessions = searchQuery.trim() === "" ? [] : sessions.filter(
-    (s) => s.title.toLowerCase().includes(searchQuery.toLowerCase()) || s.messages.some(m => m.content.toLowerCase().includes(searchQuery.toLowerCase()))
-  );
+  const searchedSessions =
+    searchQuery.trim() === ""
+      ? []
+      : sessions.filter(
+          (s) =>
+            s.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
+            s.messages.some((m) =>
+              m.content.toLowerCase().includes(searchQuery.toLowerCase()),
+            ),
+        );
 
   const pinnedSessions = sessions.filter((s) => s.pinned);
   const recentSessions = sessions.filter((s) => !s.pinned);
@@ -90,7 +124,6 @@ function CustomDrawerContent(props: any) {
             >
               <Ionicons name="search" size={20} color={colors.baseContent} />
             </TouchableOpacity>
-            
           </View>
         </View>
 
@@ -101,26 +134,55 @@ function CustomDrawerContent(props: any) {
             if (options.drawerItemStyle?.display === "none") return null;
 
             const focused = i === props.state.index;
-            
+
             const getIconName = (routeName: string) => {
               switch (routeName) {
-                case "index": return "chatbubbles-outline";
-                case "models": return "cube-outline";
-                case "documents": return "document-text-outline";
-                case "prompts": return "library-outline";
-                case "personalization": return "options-outline";
-                case "profile": return "person-outline";
-                default: return "chatbubble-outline";
+                case "index":
+                  return "chatbubbles-outline";
+                case "models":
+                  return "cube-outline";
+                case "documents":
+                  return "document-text-outline";
+                case "prompts":
+                  return "library-outline";
+                case "personalization":
+                  return "options-outline";
+                case "profile":
+                  return "person-outline";
+                default:
+                  return "chatbubble-outline";
               }
             };
+
+            const getRouteTitleKey = (routeName: string) => {
+              switch (routeName) {
+                case "index":
+                  return "nav.chat" as const;
+                case "models":
+                  return "nav.models" as const;
+                case "documents":
+                  return "nav.documents" as const;
+                case "prompts":
+                  return "nav.prompts" as const;
+                case "personalization":
+                  return "nav.personalization" as const;
+                case "profile":
+                  return "nav.profile" as const;
+                default:
+                  return null;
+              }
+            };
+
+            const titleKey = getRouteTitleKey(route.name);
 
             return (
               <DrawerItem
                 key={route.key}
-                label={({ color }) => (
+                label={() => (
                   <Txt
                     variant="md"
                     weight={focused ? "bold" : "semibold"}
+                    t={titleKey ?? undefined}
                     style={{
                       color: focused ? colors.primary : colors.baseContent,
                       marginLeft: 4,
@@ -149,6 +211,42 @@ function CustomDrawerContent(props: any) {
               />
             );
           })}
+
+          <DrawerItem
+            label={() => (
+              <Txt
+                variant="md"
+                weight="semibold"
+                t="googleSearch.title"
+                style={{
+                  color: colors.baseContent,
+                  marginLeft: 4,
+                }}
+              >
+                Google Search
+              </Txt>
+            )}
+            icon={() => (
+              <Ionicons
+                name="logo-google"
+                size={22}
+                color={colors.baseContent}
+              />
+            )}
+            focused={false}
+            activeBackgroundColor={colors.base200}
+            inactiveBackgroundColor="transparent"
+            onPress={() => {
+              props.navigation.closeDrawer?.();
+              useGoogleSearchStore.getState().openSearch();
+            }}
+            style={{
+              marginHorizontal: 12,
+              marginVertical: 2,
+              borderRadius: 12,
+              paddingHorizontal: 6,
+            }}
+          />
         </View>
 
         <ScrollView
@@ -160,7 +258,12 @@ function CustomDrawerContent(props: any) {
           {pinnedSessions.length > 0 && (
             <>
               <View className="px-5 mt-6 mb-2">
-                <Txt variant="sm" weight="semibold" className="text-secondary">
+                <Txt
+                  variant="sm"
+                  weight="semibold"
+                  className="text-secondary"
+                  t="nav.pinned"
+                >
                   Pinned
                 </Txt>
               </View>
@@ -199,7 +302,12 @@ function CustomDrawerContent(props: any) {
           {recentSessions.length > 0 && (
             <>
               <View className="px-5 mt-5 mb-2">
-                <Txt variant="sm" weight="semibold" className="text-secondary">
+                <Txt
+                  variant="sm"
+                  weight="semibold"
+                  className="text-secondary"
+                  t="nav.recents"
+                >
                   Recents
                 </Txt>
               </View>
@@ -232,25 +340,23 @@ function CustomDrawerContent(props: any) {
       </View>
 
       {/* Options Modal */}
-      <BottomModal
+      <CustomDrawer
         isOpen={!!optionsSession}
         onClose={() => setOptionsSession(null)}
-        heightPercent={0.4}
+        heightPercent={0.42}
+        title={optionsSession?.title}
+        titlePosition="left"
+        paddingHorizontal="px-5"
+        scrollContainer={false}
+        footer={
+          <Button
+            label="Cancel"
+            variant="ghost"
+            isFullWidth
+            onPress={() => setOptionsSession(null)}
+          />
+        }
       >
-        <View className="flex-row justify-between items-center mb-6">
-          <Txt
-            variant="xl"
-            weight="bold"
-            numberOfLines={1}
-            className="flex-1 mr-4"
-          >
-            {optionsSession?.title}
-          </Txt>
-          <TouchableOpacity onPress={() => setOptionsSession(null)}>
-            <Ionicons name="close" size={24} color={colors.baseContent} />
-          </TouchableOpacity>
-        </View>
-
         <TouchableOpacity
           className="flex-row items-center p-4 mb-3 bg-base-200 rounded-xl"
           onPress={() => {
@@ -266,7 +372,11 @@ function CustomDrawerContent(props: any) {
             color={colors.baseContent}
             style={{ marginRight: 12 }}
           />
-          <Txt variant="md" weight="semibold">
+          <Txt
+            variant="md"
+            weight="semibold"
+            t={optionsSession?.pinned ? "nav.unpinChat" : "nav.pinChat"}
+          >
             {optionsSession?.pinned ? "Unpin Chat" : "Pin Chat"}
           </Txt>
         </TouchableOpacity>
@@ -287,7 +397,7 @@ function CustomDrawerContent(props: any) {
             color={colors.baseContent}
             style={{ marginRight: 12 }}
           />
-          <Txt variant="md" weight="semibold">
+          <Txt variant="md" weight="semibold" t="nav.rename">
             Rename
           </Txt>
         </TouchableOpacity>
@@ -307,17 +417,27 @@ function CustomDrawerContent(props: any) {
             color={colors.error}
             style={{ marginRight: 12 }}
           />
-          <Txt variant="md" weight="semibold" className="text-error">
+          <Txt
+            variant="md"
+            weight="semibold"
+            className="text-error"
+            t="nav.deleteChat"
+          >
             Delete Chat
           </Txt>
         </TouchableOpacity>
-      </BottomModal>
+      </CustomDrawer>
 
       {/* Rename Modal */}
       <Modal visible={!!renameId} transparent animationType="fade">
         <View className="flex-1 bg-black/50 items-center justify-center px-4">
           <View className="bg-base-100 w-full p-6 rounded-2xl">
-            <Txt variant="lg" weight="bold" className="mb-4 text-base-content">
+            <Txt
+              variant="lg"
+              weight="bold"
+              className="mb-4 text-base-content"
+              t="nav.renameChat"
+            >
               Rename Chat
             </Txt>
             <TextInput
@@ -329,7 +449,7 @@ function CustomDrawerContent(props: any) {
             />
             <View className="flex-row justify-end space-x-4 gap-4">
               <TouchableOpacity onPress={() => setRenameId(null)}>
-                <Txt variant="md" className="text-secondary">
+                <Txt variant="md" className="text-secondary" t="common.cancel">
                   Cancel
                 </Txt>
               </TouchableOpacity>
@@ -341,7 +461,12 @@ function CustomDrawerContent(props: any) {
                   setRenameId(null);
                 }}
               >
-                <Txt variant="md" weight="bold" className="text-primary">
+                <Txt
+                  variant="md"
+                  weight="bold"
+                  className="text-primary"
+                  t="common.save"
+                >
                   Save
                 </Txt>
               </TouchableOpacity>
@@ -357,7 +482,7 @@ function CustomDrawerContent(props: any) {
           className="flex-row items-center bg-primary px-5 py-3 rounded-full shadow-md"
           onPress={() => {
             createSession();
-            toast.success("New Chat started");
+            toast.success(translate("nav.newChatToast"));
             props.navigation.navigate("index");
           }}
         >
@@ -370,6 +495,7 @@ function CustomDrawerContent(props: any) {
             variant="md"
             weight="bold"
             style={{ color: colors.primaryContent, marginLeft: 8 }}
+            t="nav.newChat"
           >
             Chat
           </Txt>
@@ -380,40 +506,42 @@ function CustomDrawerContent(props: any) {
           onPress={() => props.navigation.navigate("profile")}
           className="border-2 border-base-300 rounded-full"
         >
-          <Image
-            source={{
-              uri:
-                profile.imageUri ||
-                "https://res.cloudinary.com/ddwijawuc/image/upload/v1784397422/Screenshot_2026-07-18_at_11.26.53_PM_mubmqa.png",
-            }}
-            className="w-11 h-11 rounded-full"
+          <Avatar
+            url={profile?.imageUri}
+            fallbackSource={DefaultProfileImage}
+            name={profile?.name}
+            size={44}
           />
         </TouchableOpacity>
       </View>
 
-      <BottomModal
+      <CustomDrawer
         isOpen={isSearchModalVisible}
         onClose={() => {
           setIsSearchModalVisible(false);
           setSearchQuery("");
         }}
-        heightPercent={0.7}
+        heightPercent={0.9}
+        title={translate("nav.searchChats")}
+        paddingHorizontal="px-5"
+        scrollContainer={false}
+        footer={
+          <Button
+            label={translate("common.close")}
+            variant="ghost"
+            isFullWidth
+            onPress={() => {
+              setIsSearchModalVisible(false);
+              setSearchQuery("");
+            }}
+          />
+        }
       >
-        <View className="flex-row items-center justify-between mb-4">
-          <Txt variant="xl" weight="bold">Search Chats</Txt>
-          <TouchableOpacity onPress={() => setIsSearchModalVisible(false)}>
-            <Ionicons name="close" size={24} color={colors.baseContent} />
-          </TouchableOpacity>
-        </View>
-
-        <TextInput
-          placeholder="Search in recent chats..."
+        <Searchbar
+          placeholder={translate("nav.searchChatsPlaceholder")}
           placeholderTextColor={colors.secondary}
           value={searchQuery}
           onChangeText={setSearchQuery}
-          className="bg-base-200 px-4 py-3 rounded-xl mb-4 border border-base-300"
-          style={{ color: colors.baseContent }}
-          autoFocus
         />
 
         <ScrollView className="flex-1" showsVerticalScrollIndicator={false}>
@@ -430,20 +558,41 @@ function CustomDrawerContent(props: any) {
                     props.navigation.navigate("index");
                   }}
                 >
-                  <Txt weight="bold" className="text-base-content mb-1" numberOfLines={1}>{session.title}</Txt>
-                  <Txt variant="sm" className="text-secondary" numberOfLines={2}>
-                    {session.messages[session.messages.length - 1]?.content || "No messages"}
+                  <Txt
+                    weight="bold"
+                    className="text-base-content mb-1"
+                    numberOfLines={1}
+                  >
+                    {session.title}
+                  </Txt>
+                  <Txt
+                    variant="sm"
+                    className="text-secondary"
+                    numberOfLines={2}
+                  >
+                    {session.messages[session.messages.length - 1]?.content ||
+                      translate("nav.noMessages")}
                   </Txt>
                 </TouchableOpacity>
               ))
             ) : (
-              <Txt className="text-secondary text-center mt-4">No matching chats found.</Txt>
+              <Txt
+                className="text-secondary text-center mt-4"
+                t="nav.noMatchingChats"
+              >
+                No matching chats found.
+              </Txt>
             )
           ) : (
-            <Txt className="text-secondary text-center mt-4">Type to search your chats.</Txt>
+            <Txt
+              className="text-secondary text-center mt-4"
+              t="nav.typeToSearchChats"
+            >
+              Type to search your chats.
+            </Txt>
           )}
         </ScrollView>
-      </BottomModal>
+      </CustomDrawer>
     </View>
   );
 }
@@ -473,6 +622,7 @@ const ChatHeaderRight = () => {
   const { createSession } = useChatStore();
   const { setPromptLibraryVisible } = usePersonalizationStore();
   const { setPromptModalVisible } = usePromptStore();
+  const openGoogleSearch = useGoogleSearchStore((s) => s.openSearch);
 
   return (
     <View className="flex-row items-center bg-base-200 rounded-full px-1.5 py-1 mr-4 gap-1">
@@ -480,10 +630,17 @@ const ChatHeaderRight = () => {
         className="p-1.5"
         onPress={() => {
           createSession();
-          toast.success("New Chat started");
+          toast.success(translate("nav.newChatToast"));
         }}
       >
         <Ionicons name="create-outline" size={20} color={colors.baseContent} />
+      </TouchableOpacity>
+      <TouchableOpacity
+        className="p-1.5"
+        onPress={() => openGoogleSearch()}
+        accessibilityLabel={translate("googleSearch.title")}
+      >
+        <Ionicons name="logo-google" size={20} color={colors.baseContent} />
       </TouchableOpacity>
       <TouchableOpacity
         className="p-1.5"
@@ -504,77 +661,114 @@ const ChatHeaderRight = () => {
 const DrawerLayout = () => {
   const { colorScheme } = useColorScheme();
   const colors = Colors[colorScheme ?? "light"];
+  useLanguageStore((s) => s.language);
+  const {
+    isOpen: isGoogleSearchOpen,
+    initialQuery: googleInitialQuery,
+    autoSearchInitialQuery: googleAutoSearch,
+    suggestedQueries: googleSuggestedQueries,
+    closeSearch: closeGoogleSearch,
+  } = useGoogleSearchStore();
 
   return (
-    <Drawer
-      drawerContent={CustomDrawerContent}
-      screenOptions={{
-        headerShown: true,
-        sceneStyle: { backgroundColor: colors.base100 },
-        headerStyle: {
-          backgroundColor: colors.base100,
-          shadowColor: "transparent",
-          elevation: 0,
-        },
-        headerTintColor: colors.baseContent,
-        headerTitleStyle: {
-          fontWeight: "800",
-          fontSize: 18,
-          color: colors.baseContent,
-        },
-        headerLeft: DrawerToggleButton,
-        drawerActiveBackgroundColor: colors.base200,
-        drawerActiveTintColor: colors.primary,
-        drawerInactiveTintColor: colors.baseContent,
-      }}
-    >
-      <Drawer.Screen
-        name="index"
-        options={{
-          title: "Chat",
-          headerTitle: "",
-          headerLeft: () => <ChatHeaderLeft />,
-          headerRight: () => <ChatHeaderRight />,
+    <View style={{ flex: 1 }}>
+      <Drawer
+        drawerContent={CustomDrawerContent}
+        screenOptions={{
+          headerShown: true,
+          sceneStyle: { backgroundColor: colors.base100 },
+          headerStyle: {
+            backgroundColor: colors.base100,
+            shadowColor: "transparent",
+            elevation: 0,
+          },
+          headerTintColor: colors.baseContent,
+          headerTitleStyle: {
+            fontWeight: "800",
+            fontSize: 18,
+            color: colors.baseContent,
+          },
+          headerLeft: DrawerToggleButton,
+          drawerActiveBackgroundColor: colors.base200,
+          drawerActiveTintColor: colors.primary,
+          drawerInactiveTintColor: colors.baseContent,
         }}
-      />
-      <Drawer.Screen
-        name="models"
-        options={{
-          title: "AI Models",
-          headerTitle: "AI Models",
-        }}
-      />
-      <Drawer.Screen
-        name="documents"
-        options={{
-          title: "Knowledge Base",
-          headerTitle: "Knowledge Base",
-        }}
-      />
-      <Drawer.Screen
-        name="prompts"
-        options={{
-          title: "Prompt Library",
-          headerTitle: "Prompt Library",
-        }}
-      />
-      <Drawer.Screen
-        name="personalization"
-        options={{
-          title: "Personalization",
-          headerTitle: "Personalization",
-        }}
-      />
-      <Drawer.Screen
-        name="profile"
-        options={{
-          title: "Profile",
-          headerTitle: "Profile",
-          drawerItemStyle: { display: "none" },
-        }}
-      />
+      >
+        <Drawer.Screen
+          name="index"
+          options={{
+            title: translate("nav.chat"),
+            headerTitle: "",
+            headerLeft: () => <ChatHeaderLeft />,
+            headerRight: () => <ChatHeaderRight />,
+          }}
+        />
+        <Drawer.Screen
+          name="models"
+          options={{
+            title: translate("nav.models"),
+            headerTitle: () => (
+              <Txt variant="lg" weight="black" t="nav.models">
+                AI Models
+              </Txt>
+            ),
+          }}
+        />
+        <Drawer.Screen
+          name="documents"
+          options={{
+            title: translate("nav.documents"),
+            headerTitle: () => (
+              <Txt variant="lg" weight="black" t="nav.documents">
+                Knowledge Base
+              </Txt>
+            ),
+          }}
+        />
+        <Drawer.Screen
+          name="prompts"
+          options={{
+            title: translate("nav.prompts"),
+            headerTitle: () => (
+              <Txt variant="lg" weight="black" t="nav.prompts">
+                Prompt Library
+              </Txt>
+            ),
+          }}
+        />
+        <Drawer.Screen
+          name="personalization"
+          options={{
+            title: translate("nav.personalization"),
+            headerTitle: () => (
+              <Txt variant="lg" weight="black" t="nav.personalization">
+                Personalization
+              </Txt>
+            ),
+          }}
+        />
+        <Drawer.Screen
+          name="profile"
+          options={{
+            title: translate("nav.profile"),
+            headerTitle: () => (
+              <Txt variant="lg" weight="black" t="nav.profile">
+                Profile
+              </Txt>
+            ),
+            drawerItemStyle: { display: "none" },
+          }}
+        />
+      </Drawer>
 
-    </Drawer>
+      <GoogleSearchModal
+        isOpen={isGoogleSearchOpen}
+        onClose={closeGoogleSearch}
+        initialQuery={googleInitialQuery}
+        autoSearchInitialQuery={googleAutoSearch}
+        suggestedQueries={googleSuggestedQueries}
+      />
+    </View>
   );
 };
 

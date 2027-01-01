@@ -57,14 +57,18 @@ export default function ConfirmationToast({
             style={{ borderRightWidth: 1, borderRightColor: colors.base300 }}
             onPress={() => setShow(false)}
           >
-            <Txt variant="md">Cancle</Txt>
+            <Txt variant="md" t="common.cancel">
+              Cancel
+            </Txt>
           </TouchableOpacity>
           <TouchableOpacity
             className="w-[50%] justify-center items-center"
             style={{ borderLeftWidth: 1, borderLeftColor: colors.base300 }}
             onPress={ok}
           >
-            <Txt variant="md">Ok</Txt>
+            <Txt variant="md" t="common.confirm">
+              Ok
+            </Txt>
           </TouchableOpacity>
         </View>
       </View>

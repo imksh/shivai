@@ -2,13 +2,31 @@ import axios, { AxiosResponse, AxiosRequestConfig } from "axios";
 import { get } from "../utils/storage";
 import { ApiResponse } from "../types/common.type";
 
-declare module 'axios' {
+declare module "axios" {
   export interface AxiosInstance {
-    get<T = any, R = AxiosResponse<ApiResponse<T>>, D = any>(url: string, config?: AxiosRequestConfig<D>): Promise<R>;
-    delete<T = any, R = AxiosResponse<ApiResponse<T>>, D = any>(url: string, config?: AxiosRequestConfig<D>): Promise<R>;
-    post<T = any, R = AxiosResponse<ApiResponse<T>>, D = any>(url: string, data?: D, config?: AxiosRequestConfig<D>): Promise<R>;
-    put<T = any, R = AxiosResponse<ApiResponse<T>>, D = any>(url: string, data?: D, config?: AxiosRequestConfig<D>): Promise<R>;
-    patch<T = any, R = AxiosResponse<ApiResponse<T>>, D = any>(url: string, data?: D, config?: AxiosRequestConfig<D>): Promise<R>;
+    get<T = any, R = AxiosResponse<ApiResponse<T>>, D = any>(
+      url: string,
+      config?: AxiosRequestConfig<D>,
+    ): Promise<R>;
+    delete<T = any, R = AxiosResponse<ApiResponse<T>>, D = any>(
+      url: string,
+      config?: AxiosRequestConfig<D>,
+    ): Promise<R>;
+    post<T = any, R = AxiosResponse<ApiResponse<T>>, D = any>(
+      url: string,
+      data?: D,
+      config?: AxiosRequestConfig<D>,
+    ): Promise<R>;
+    put<T = any, R = AxiosResponse<ApiResponse<T>>, D = any>(
+      url: string,
+      data?: D,
+      config?: AxiosRequestConfig<D>,
+    ): Promise<R>;
+    patch<T = any, R = AxiosResponse<ApiResponse<T>>, D = any>(
+      url: string,
+      data?: D,
+      config?: AxiosRequestConfig<D>,
+    ): Promise<R>;
   }
 }
 

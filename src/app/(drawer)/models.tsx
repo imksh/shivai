@@ -1,8 +1,13 @@
-import React, { useState } from "react";
-import { View } from "react-native";
+import React, { useMemo, useState } from "react";
+import { ScrollView, TouchableOpacity, View } from "react-native";
 import { useColorScheme } from "nativewind";
+import { Ionicons } from "@expo/vector-icons";
 import { Colors } from "../../constants/Colors";
 import { useModelStore } from "../../store/useModelStore";
+import { useCloudAiStore } from "../../store/useCloudAiStore";
+import { useLanguageStore } from "../../store/useLanguageStore";
+import { getLocalizedModelDescription, translate } from "../../i18n";
+import { CLOUD_PROVIDER_META } from "../../services/cloudAi.service";
 import {
   documentDirectory,
   createDownloadResumable,
@@ -10,17 +15,19 @@ import {
   deleteAsync,
 } from "expo-file-system/legacy";
 import { toast } from "../../utils/toast";
-import { aiService } from "../../services/ai.service";
+import { aiService, getDeviceTotalMemoryGb } from "../../services/ai.service";
 
 import { Txt } from "../../components/common/Typography";
 import Card from "../../components/ui/data-display/Card";
 import Badge from "../../components/ui/data-display/Badge";
 import Button from "../../components/ui/buttons/Button";
+import FloatingActionButton from "../../components/ui/buttons/FloatingActionButton";
 import { HStack, VStack } from "../../components/ui/layout/Stack";
 import ScrollContainer from "../../components/ui/layout/ScrollContainer";
 import ProgressBar from "../../components/ui/feedback/ProgressBar";
-import BottomModal from "../../components/ui/BottomModal";
+import Drawer from "../../components/ui/Drawer";
 import Input from "../../components/ui/inputs/Input";
+import SearchBar from "../../components/ui/inputs/SearchBar";
 
 const AVAILABLE_MODELS = [
   {
@@ -92,19 +99,34 @@ const AVAILABLE_MODELS = [
 export default function ModelsScreen() {
   const { colorScheme } = useColorScheme();
   const colors = Colors[colorScheme ?? "light"];
+  useLanguageStore((s) => s.language);
 
   const {
     models,
     customAvailableModels,
     activeModelId,
+    isModelLoaded,
+    performanceMode,
     setActiveModel,
     addModel,
     removeModel,
     addCustomAvailableModel,
   } = useModelStore();
+  const deviceRamGb = getDeviceTotalMemoryGb();
+  const aiMode = useCloudAiStore((s) => s.mode);
+  const activeCloudProvider = useCloudAiStore((s) => s.activeProvider);
+  const hasCloudKey = useCloudAiStore((s) =>
+    Boolean(s.apiKeys[s.activeProvider]),
+  );
+  const isCloudModeActive = aiMode === "cloud" && hasCloudKey;
+
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [downloadProgress, setDownloadProgress] = useState(0);
   const [activatingId, setActivatingId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [filterTab, setFilterTab] = useState<
+    "all" | "downloaded" | "lightweight" | "capable"
+  >("all");
 
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isResolvingUrl, setIsResolvingUrl] = useState(false);
@@ -112,18 +134,48 @@ export default function ModelsScreen() {
   const [newModelDesc, setNewModelDesc] = useState("");
   const [newModelUrl, setNewModelUrl] = useState("");
 
-  const allModels = [...AVAILABLE_MODELS, ...customAvailableModels];
+  const allModels = useMemo(
+    () => [...AVAILABLE_MODELS, ...customAvailableModels],
+    [customAvailableModels],
+  );
+
+  const activeModelDef = useMemo(
+    () => allModels.find((m) => m.id === activeModelId),
+    [allModels, activeModelId],
+  );
+
+  const filteredModels = allModels.filter((model) => {
+    const isDownloaded = models.some((m) => m.id === model.id);
+    if (filterTab === "downloaded" && !isDownloaded) return false;
+    if (filterTab === "lightweight" && !model.size.toUpperCase().includes("MB"))
+      return false;
+    if (filterTab === "capable" && !model.size.toUpperCase().includes("GB"))
+      return false;
+
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    const localizedDesc = getLocalizedModelDescription(
+      model.id,
+      model.description,
+    );
+    return (
+      model.name.toLowerCase().includes(q) ||
+      localizedDesc.toLowerCase().includes(q) ||
+      model.description.toLowerCase().includes(q) ||
+      model.size.toLowerCase().includes(q)
+    );
+  });
 
   const handleDownload = async (modelId: string) => {
     if (activatingId || downloadingId) {
-      toast.info("Please wait for the current operation to finish.");
+      toast.info(translate("models.waitOperation"));
       return;
     }
     const modelDef = allModels.find((m) => m.id === modelId);
     if (!modelDef) return;
 
     if (activeModelId && useModelStore.getState().isModelLoaded) {
-      toast.info("Unloading active model to free memory for download...");
+      toast.info(translate("models.unloadingForDownload"));
       await aiService.release();
       useModelStore.getState().setIsModelLoaded(false);
     }
@@ -161,7 +213,9 @@ export default function ModelsScreen() {
           downloadedAt: new Date().toISOString(),
           isActive: false,
         });
-        toast.success(`${modelDef.name} downloaded successfully!`);
+        toast.success(
+          translate("models.downloadedToast", { name: modelDef.name }),
+        );
       }
     } catch (e: any) {
       toast.error(`Failed: ${e?.message || "Network Error"}`);
@@ -172,7 +226,7 @@ export default function ModelsScreen() {
 
   const handleSetActive = async (modelId: string) => {
     if (activatingId || downloadingId) {
-      toast.info("Please wait for the current operation to finish.");
+      toast.info(translate("models.waitOperation"));
       return;
     }
     setActivatingId(modelId);
@@ -182,16 +236,16 @@ export default function ModelsScreen() {
       // Verify the file exists and has a reasonable size
       const fileInfo = await getInfoAsync(fileUri);
       if (!fileInfo.exists) {
-        toast.error("Model file not found. Please re-download.");
+        toast.error(translate("models.fileNotFound"));
         return;
       }
       if (fileInfo.size && fileInfo.size < 1000000) {
         // Less than 1MB means it's probably a redirect HTML page, not a model
-        toast.error("Downloaded file is too small. Please re-download.");
+        toast.error(translate("models.fileTooSmall"));
         return;
       }
 
-      toast.success("Loading model into memory...");
+      toast.success(translate("models.loadingIntoMemory"));
       console.log(
         "[Models] Loading model from:",
         fileUri,
@@ -205,10 +259,10 @@ export default function ModelsScreen() {
         await aiService.release();
       }
 
-      await aiService.loadModel(fileUri);
+      await aiService.loadModel(fileUri, performanceMode);
       setActiveModel(modelId);
       useModelStore.getState().setIsModelLoaded(true);
-      toast.success("Model ready for chat!");
+      toast.success(translate("models.modelReadyToast"));
     } catch (e: any) {
       console.error("[Models] Load error:", e);
       useModelStore.getState().setIsModelLoaded(false);
@@ -218,15 +272,20 @@ export default function ModelsScreen() {
     }
   };
 
+  const handleUnload = async () => {
+    if (activatingId || downloadingId) return;
+    await aiService.release();
+    useModelStore.getState().setIsModelLoaded(false);
+    toast.info(translate("models.unloadedToast"));
+  };
+
   const handleDelete = async (modelId: string) => {
     if (activatingId || downloadingId) {
-      toast.info("Please wait for operations to finish before deleting.");
+      toast.info(translate("models.waitBeforeDelete"));
       return;
     }
     if (activeModelId === modelId) {
-      toast.error(
-        "Cannot delete the active model. Switch to another model first.",
-      );
+      toast.error(translate("models.cannotDeleteActive"));
       return;
     }
     try {
@@ -236,7 +295,7 @@ export default function ModelsScreen() {
         await deleteAsync(fileUri, { idempotent: true });
       }
       removeModel(modelId);
-      toast.success("Model deleted successfully.");
+      toast.success(translate("models.deletedToast"));
     } catch (e: any) {
       toast.error(`Delete failed: ${e?.message || "Unknown error"}`);
     }
@@ -244,7 +303,7 @@ export default function ModelsScreen() {
 
   const handleAddModel = async () => {
     if (!newModelTitle || !newModelUrl) {
-      toast.error("Title and Download Link are required.");
+      toast.error(translate("models.titleUrlRequired"));
       return;
     }
 
@@ -259,7 +318,7 @@ export default function ModelsScreen() {
           const match = resolvedUrl.match(/huggingface\.co\/([^/]+\/[^/]+)/);
           if (match) {
             const repoId = match[1];
-            toast.info("Resolving HuggingFace repository...");
+            toast.info(translate("models.resolvingHf"));
             const response = await fetch(
               `https://huggingface.co/api/models/${repoId}/tree/main`,
             );
@@ -279,7 +338,7 @@ export default function ModelsScreen() {
                   ggufFiles[0];
                 resolvedUrl = `https://huggingface.co/${repoId}/resolve/main/${preferred.path}`;
               } else {
-                toast.error("No .gguf files found in this repository.");
+                toast.error(translate("models.noGgufFound"));
                 setIsResolvingUrl(false);
                 return;
               }
@@ -289,7 +348,7 @@ export default function ModelsScreen() {
       }
 
       if (!resolvedUrl.startsWith("http")) {
-        toast.error("Invalid URL format.");
+        toast.error(translate("models.invalidUrl"));
         setIsResolvingUrl(false);
         return;
       }
@@ -310,168 +369,424 @@ export default function ModelsScreen() {
       setNewModelDesc("");
       setNewModelUrl("");
       setIsAddModalOpen(false);
-      toast.success("Model added to the list!");
-    } catch{
-      toast.error("Failed to resolve URL. Please enter a direct .gguf link.");
+      toast.success(translate("models.modelAdded"));
+    } catch {
+      toast.error(translate("models.urlResolveFailed"));
     } finally {
       setIsResolvingUrl(false);
     }
   };
 
   return (
-    <ScrollContainer style={{ flex: 1, backgroundColor: colors.base100 }}>
-      <View className="px-4 pt-6 pb-2">
-        <Txt variant="2xl" className="font-extrabold mb-2">
-          AI Models
-        </Txt>
-        <Txt variant="base" className="text-base-content/70">
-          Download and manage local AI models. These run completely offline on
-          your device.
-        </Txt>
-      </View>
-
-      <View className="px-4 mt-6 pb-8">
-        <HStack justify="space-between" align="center" className="mb-4">
-          <Txt variant="lg" className="font-bold">
-            Available Models
-          </Txt>
-          <Button
-            label="Add Model"
-            variant="primary"
-            size="sm"
-            leftIcon="add-outline"
-            onPress={() => setIsAddModalOpen(true)}
-          />
-        </HStack>
-        <VStack spacing={16}>
-          {allModels.map((model) => {
-            const isDownloaded = models.some((m) => m.id === model.id);
-            const isActive = activeModelId === model.id;
-            const isDownloading = downloadingId === model.id;
-            const isActivating = activatingId === model.id;
-
-            return (
-              <Card key={model.id} elevation={1} className="p-5 rounded-2xl">
-                <VStack spacing={12}>
-                  <HStack justify="space-between" align="center">
-                    <Txt variant="lg" className="font-bold">
-                      {model.name}
-                    </Txt>
-                    {isActive ? (
-                      <Badge label="ACTIVE" variant="primary" />
-                    ) : isDownloaded ? (
-                      <Badge label="DOWNLOADED" variant="success" soft />
-                    ) : (
-                      <Badge label={model.size} variant="secondary" soft />
-                    )}
-                  </HStack>
-
-                  <Txt variant="caption" className="text-base-content/70">
-                    {model.description}
+    <View className="flex-1 bg-base-100">
+      <ScrollContainer className="flex-1" showsVerticalScrollIndicator={false}>
+        <View className="px-4 pt-2 pb-2">
+          {/* Active Model Summary */}
+          <Card className="p-4 rounded-2xl border border-base-300 bg-base-200 mb-3">
+            <HStack justify="space-between" align="center">
+              <HStack align="center" spacing={12} className="flex-1 pr-2">
+                <View
+                  className="w-10 h-10 rounded-xl items-center justify-center"
+                  style={{
+                    backgroundColor: `${isCloudModeActive ? colors.info : colors.primary}1A`,
+                  }}
+                >
+                  <Ionicons
+                    name={
+                      isCloudModeActive
+                        ? "cloud-outline"
+                        : "hardware-chip-outline"
+                    }
+                    size={20}
+                    color={isCloudModeActive ? colors.info : colors.primary}
+                  />
+                </View>
+                <View className="flex-1">
+                  <Txt
+                    variant="xs"
+                    weight="semibold"
+                    className="text-secondary uppercase"
+                    t={
+                      isCloudModeActive
+                        ? "models.cloudModeLabel"
+                        : "models.activeLocalLabel"
+                    }
+                  >
+                    {isCloudModeActive
+                      ? "Cloud AI Mode Active"
+                      : "Active Local Model"}
                   </Txt>
+                  <Txt variant="md" weight="bold" numberOfLines={1}>
+                    {isCloudModeActive
+                      ? translate("models.cloudLabelValue", {
+                          provider:
+                            CLOUD_PROVIDER_META[activeCloudProvider].name,
+                        })
+                      : activeModelDef?.name ||
+                        translate("models.noModelSelected")}
+                  </Txt>
+                </View>
+              </HStack>
+              <Badge
+                label={
+                  isCloudModeActive
+                    ? translate("models.statusCloud")
+                    : activeModelId
+                      ? isModelLoaded
+                        ? translate("models.statusLoaded")
+                        : translate("models.statusSaved")
+                      : translate("models.statusNone")
+                }
+                variant={
+                  isCloudModeActive
+                    ? "info"
+                    : activeModelId
+                      ? isModelLoaded
+                        ? "success"
+                        : "warning"
+                      : "neutral"
+                }
+                soft
+                size="sm"
+              />
+            </HStack>
+            {(deviceRamGb !== null ||
+              (!isCloudModeActive && isModelLoaded)) && (
+              <HStack
+                justify="space-between"
+                align="center"
+                className="mt-3 pt-2.5 border-t border-base-300"
+              >
+                <Txt variant="xs" className="text-secondary flex-1 pr-2">
+                  {deviceRamGb !== null
+                    ? translate("models.deviceRamNote", { ram: deviceRamGb })
+                    : ""}
+                </Txt>
+                {!isCloudModeActive && isModelLoaded && (
+                  <Button
+                    label={translate("models.unload")}
+                    variant="outline"
+                    size="xs"
+                    leftIcon="power-outline"
+                    onPress={() => void handleUnload()}
+                  />
+                )}
+              </HStack>
+            )}
+          </Card>
 
-                  {isDownloading && (
-                    <View className="mt-2">
-                      <HStack justify="space-between" className="mb-1">
-                        <Txt variant="xs">Downloading...</Txt>
-                        <Txt variant="xs">
-                          {Math.round(downloadProgress * 100)}%
-                        </Txt>
+          <SearchBar
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            placeholder={translate("models.searchPlaceholder")}
+            size="base"
+            containerStyle={{ backgroundColor: colors.base200 }}
+          />
+
+          {/* Filter Chips */}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ gap: 8, paddingVertical: 4 }}
+          >
+            {(
+              [
+                {
+                  id: "all",
+                  label: translate("models.filterAll", {
+                    count: allModels.length,
+                  }),
+                },
+                {
+                  id: "downloaded",
+                  label: translate("models.filterDownloaded", {
+                    count: models.length,
+                  }),
+                },
+                {
+                  id: "lightweight",
+                  label: translate("models.filterLightweight"),
+                },
+                { id: "capable", label: translate("models.filterCapable") },
+              ] as const
+            ).map((tab) => {
+              const active = filterTab === tab.id;
+              return (
+                <TouchableOpacity
+                  key={tab.id}
+                  onPress={() => setFilterTab(tab.id)}
+                  className={`px-3.5 py-2 rounded-xl border ${
+                    active
+                      ? "bg-primary/15 border-primary"
+                      : "bg-base-200 border-base-300"
+                  }`}
+                >
+                  <Txt
+                    variant="sm"
+                    weight="semibold"
+                    style={{
+                      color: active ? colors.primary : colors.baseContent,
+                    }}
+                  >
+                    {tab.label}
+                  </Txt>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        </View>
+
+        <View className="px-4 mt-2 pb-24">
+          {filteredModels.length === 0 ? (
+            <Card className="p-6 rounded-2xl border border-base-300 bg-base-200 items-center mt-4">
+              <Ionicons
+                name="cube-outline"
+                size={28}
+                color={colors.secondary}
+              />
+              <Txt
+                variant="md"
+                weight="bold"
+                className="mt-2"
+                t="models.emptyTitle"
+              >
+                No models found
+              </Txt>
+              <Txt
+                variant="sm"
+                className="text-secondary text-center mt-1 mb-4"
+                t="models.emptyDesc"
+              >
+                Try another filter or add a custom GGUF URL from HuggingFace.
+              </Txt>
+              <Button
+                label={translate("models.showAll")}
+                variant="outline"
+                size="sm"
+                onPress={() => {
+                  setFilterTab("all");
+                  setSearchQuery("");
+                }}
+              />
+            </Card>
+          ) : (
+            <VStack spacing={14}>
+              {filteredModels.map((model) => {
+                const isDownloaded = models.some((m) => m.id === model.id);
+                const isActive = activeModelId === model.id;
+                const isDownloading = downloadingId === model.id;
+                const isActivating = activatingId === model.id;
+
+                return (
+                  <Card
+                    key={model.id}
+                    elevation={1}
+                    className={`p-4 rounded-2xl border ${
+                      isActive
+                        ? "border-primary bg-primary/5"
+                        : "border-base-300 bg-base-200"
+                    }`}
+                  >
+                    <VStack spacing={10}>
+                      <HStack justify="space-between" align="flex-start">
+                        <HStack
+                          align="center"
+                          spacing={12}
+                          className="flex-1 pr-2"
+                        >
+                          <View
+                            className="w-10 h-10 rounded-xl items-center justify-center"
+                            style={{
+                              backgroundColor: `${isActive ? colors.primary : colors.secondary}1A`,
+                            }}
+                          >
+                            <Ionicons
+                              name="cube-outline"
+                              size={20}
+                              color={
+                                isActive ? colors.primary : colors.baseContent
+                              }
+                            />
+                          </View>
+                          <View className="flex-1">
+                            <Txt variant="md" weight="bold" numberOfLines={1}>
+                              {model.name}
+                            </Txt>
+                            <HStack
+                              spacing={6}
+                              align="center"
+                              className="mt-1 flex-wrap"
+                            >
+                              <Badge
+                                label={model.size}
+                                variant="secondary"
+                                soft
+                                size="sm"
+                              />
+                              {isActive ? (
+                                <Badge
+                                  label={translate("models.badgeActive")}
+                                  variant="primary"
+                                  size="sm"
+                                />
+                              ) : isDownloaded ? (
+                                <Badge
+                                  label={translate("models.badgeDownloaded")}
+                                  variant="success"
+                                  soft
+                                  size="sm"
+                                />
+                              ) : null}
+                              {deviceRamGb !== null &&
+                                deviceRamGb <= 8.5 &&
+                                /gb/i.test(model.size) &&
+                                parseFloat(model.size) >= 3 && (
+                                  <Badge
+                                    label={translate("models.heavyWarning")}
+                                    variant="warning"
+                                    soft
+                                    size="sm"
+                                  />
+                                )}
+                            </HStack>
+                          </View>
+                        </HStack>
                       </HStack>
-                      <ProgressBar
-                        progress={downloadProgress * 100}
-                        height={6}
-                      />
-                    </View>
-                  )}
 
-                  <HStack justify="flex-end" className="mt-2">
-                    {isActivating ? (
-                      <Button
-                        label="Loading Model..."
-                        variant="primary"
-                        isLoading
-                        disabled
-                      />
-                    ) : isDownloaded && !isActive ? (
-                      <Button
-                        label="Set Active"
-                        variant="primary"
-                        soft
-                        disabled={!!activatingId || !!downloadingId}
-                        onPress={() => handleSetActive(model.id)}
-                      />
-                    ) : !isDownloaded && !isDownloading ? (
-                      <Button
-                        label="Download"
-                        variant="secondary"
-                        leftIcon="cloud-download-outline"
-                        disabled={!!activatingId || !!downloadingId}
-                        onPress={() => handleDownload(model.id)}
-                      />
-                    ) : null}
+                      <Txt variant="sm" className="text-secondary leading-5">
+                        {getLocalizedModelDescription(
+                          model.id,
+                          model.description,
+                        )}
+                      </Txt>
 
-                    {isDownloaded && !isActive && (
-                      <Button
-                        label="Delete"
-                        variant="ghost"
-                        leftIcon="trash-outline"
-                        disabled={!!activatingId || !!downloadingId}
-                        onPress={() => handleDelete(model.id)}
-                        className="ml-2"
-                      />
-                    )}
-                  </HStack>
-                </VStack>
-              </Card>
-            );
-          })}
-        </VStack>
-      </View>
+                      {isDownloading && (
+                        <View className="bg-base-100 p-3 rounded-xl border border-base-300">
+                          <HStack justify="space-between" className="mb-1.5">
+                            <Txt
+                              variant="xs"
+                              weight="semibold"
+                              t="models.downloading"
+                            >
+                              Downloading GGUF...
+                            </Txt>
+                            <Txt
+                              variant="xs"
+                              weight="bold"
+                              className="text-primary"
+                            >
+                              {Math.round(downloadProgress * 100)}%
+                            </Txt>
+                          </HStack>
+                          <ProgressBar
+                            progress={downloadProgress * 100}
+                            height={6}
+                          />
+                        </View>
+                      )}
 
-      <BottomModal
+                      <HStack justify="flex-end" spacing={8} className="pt-1">
+                        {isDownloaded && !isActive && (
+                          <Button
+                            label={translate("common.delete")}
+                            variant="error"
+                            outline
+                            size="sm"
+                            leftIcon="trash-outline"
+                            disabled={!!activatingId || !!downloadingId}
+                            onPress={() => handleDelete(model.id)}
+                          />
+                        )}
+
+                        {isActivating ? (
+                          <Button
+                            label={translate("models.loadingModel")}
+                            variant="primary"
+                            size="sm"
+                            isLoading
+                            disabled
+                          />
+                        ) : isDownloaded && !isActive ? (
+                          <Button
+                            label={translate("models.setActive")}
+                            variant="primary"
+                            size="sm"
+                            soft
+                            leftIcon="checkmark-circle-outline"
+                            disabled={!!activatingId || !!downloadingId}
+                            onPress={() => handleSetActive(model.id)}
+                          />
+                        ) : !isDownloaded && !isDownloading ? (
+                          <Button
+                            label={translate("models.download")}
+                            variant="primary"
+                            size="sm"
+                            soft
+                            leftIcon="cloud-download-outline"
+                            disabled={!!activatingId || !!downloadingId}
+                            onPress={() => handleDownload(model.id)}
+                          />
+                        ) : null}
+                      </HStack>
+                    </VStack>
+                  </Card>
+                );
+              })}
+            </VStack>
+          )}
+        </View>
+      </ScrollContainer>
+
+      <Drawer
         isOpen={isAddModalOpen}
         onClose={() => setIsAddModalOpen(false)}
         heightPercent={0.7}
+        title={translate("models.addCustomTitle")}
+        paddingHorizontal="px-5"
+        scrollContainer
+        footer={
+          <Button
+            label={
+              isResolvingUrl
+                ? translate("models.resolvingUrl")
+                : translate("models.addButton")
+            }
+            variant="primary"
+            isFullWidth
+            onPress={handleAddModel}
+            isLoading={isResolvingUrl}
+            disabled={isResolvingUrl}
+          />
+        }
       >
-        <ScrollContainer>
-          <VStack spacing={16} className="pb-8">
-            <Txt variant="xl" className="font-bold text-center">
-              Add Custom Model
-            </Txt>
+        <VStack spacing={16} className="pb-4">
+          <Input
+            label={translate("models.titleLabel")}
+            placeholder={translate("models.titlePlaceholder")}
+            value={newModelTitle}
+            onChangeText={setNewModelTitle}
+          />
+          <Input
+            label={translate("models.descLabel")}
+            placeholder={translate("models.descPlaceholder")}
+            value={newModelDesc}
+            onChangeText={setNewModelDesc}
+          />
+          <Input
+            label={translate("models.urlLabel")}
+            placeholder={translate("models.urlPlaceholder")}
+            value={newModelUrl}
+            onChangeText={setNewModelUrl}
+            autoCapitalize="none"
+            autoCorrect={false}
+          />
+        </VStack>
+      </Drawer>
 
-            <Input
-              label="Title"
-              placeholder="e.g. My Custom Model"
-              value={newModelTitle}
-              onChangeText={setNewModelTitle}
-            />
-            <Input
-              label="Description (Optional)"
-              placeholder="e.g. A fine-tuned version for coding"
-              value={newModelDesc}
-              onChangeText={setNewModelDesc}
-            />
-            <Input
-              label="Download Link (GGUF URL)"
-              placeholder="https://huggingface.co/..."
-              value={newModelUrl}
-              onChangeText={setNewModelUrl}
-              autoCapitalize="none"
-              autoCorrect={false}
-            />
-
-            <Button
-              label={isResolvingUrl ? "Resolving URL..." : "Add Model"}
-              variant="primary"
-              onPress={handleAddModel}
-              isLoading={isResolvingUrl}
-              disabled={isResolvingUrl}
-              className="mt-4"
-            />
-          </VStack>
-        </ScrollContainer>
-      </BottomModal>
-    </ScrollContainer>
+      <FloatingActionButton
+        icon="add-outline"
+        onPress={() => setIsAddModalOpen(true)}
+      />
+    </View>
   );
 }

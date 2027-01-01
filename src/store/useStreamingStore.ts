@@ -1,4 +1,4 @@
-import { create } from 'zustand';
+import { create } from "zustand";
 
 /**
  * Lightweight, NON-PERSISTED store for live token streaming.
@@ -29,16 +29,22 @@ interface StreamingState {
 }
 
 export const useStreamingStore = create<StreamingState>()((set, get) => ({
-  streamingContent: '',
+  streamingContent: "",
   isStreaming: false,
   streamingSessionId: null,
 
   appendTokens: (tokens) =>
     set((state) => ({ streamingContent: state.streamingContent + tokens })),
 
-  startStreaming: (sessionId) => set({ streamingContent: '', isStreaming: true, streamingSessionId: sessionId }),
+  startStreaming: (sessionId) =>
+    set({
+      streamingContent: "",
+      isStreaming: true,
+      streamingSessionId: sessionId,
+    }),
 
   stopStreaming: () => set({ isStreaming: false, streamingSessionId: null }),
 
-  reset: () => set({ streamingContent: '', isStreaming: false, streamingSessionId: null }),
+  reset: () =>
+    set({ streamingContent: "", isStreaming: false, streamingSessionId: null }),
 }));

@@ -9,7 +9,13 @@ export interface CardProps extends ViewProps {
   elevation?: number;
 }
 
-export default function Card({ children, style, padding = 16, elevation = 2, ...props }: CardProps) {
+export default function Card({
+  children,
+  style,
+  padding = 16,
+  elevation = 2,
+  ...props
+}: CardProps) {
   const { colorScheme } = useColorScheme();
   const theme = Colors[colorScheme ?? "light"];
 
@@ -24,7 +30,6 @@ export default function Card({ children, style, padding = 16, elevation = 2, ...
           shadowOffset: { width: 0, height: elevation },
           shadowOpacity: elevation * 0.05,
           shadowRadius: elevation * 2,
-          
         },
         style,
       ]}

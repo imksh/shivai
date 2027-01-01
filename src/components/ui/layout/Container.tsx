@@ -6,7 +6,12 @@ export interface ContainerProps extends ViewProps {
   safeArea?: boolean;
 }
 
-export default function Container({ children, style, safeArea = true, ...props }: ContainerProps) {
+export default function Container({
+  children,
+  style,
+  safeArea = true,
+  ...props
+}: ContainerProps) {
   const insets = useSafeAreaInsets();
   return (
     <View

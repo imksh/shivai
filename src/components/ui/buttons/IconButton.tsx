@@ -1,5 +1,9 @@
 import React from "react";
-import { TouchableOpacity, ActivityIndicator, TouchableOpacityProps } from "react-native";
+import {
+  TouchableOpacity,
+  ActivityIndicator,
+  TouchableOpacityProps,
+} from "react-native";
 import { useColorScheme } from "nativewind";
 import { Colors } from "../../../constants/Colors";
 import { Ionicons } from "@expo/vector-icons";
@@ -26,27 +30,49 @@ export default function IconButton({
   const { colorScheme } = useColorScheme();
   const theme = Colors[colorScheme ?? "light"];
 
-  const getVariantStyles = (): { bg: string; iconColor: string; border?: string } => {
+  const getVariantStyles = (): {
+    bg: string;
+    iconColor: string;
+    border?: string;
+  } => {
     switch (variant) {
-      case "primary": return { bg: theme.primary, iconColor: theme.primaryContent };
-      case "secondary": return { bg: theme.secondary, iconColor: theme.secondaryContent };
-      case "accent": return { bg: theme.accent, iconColor: theme.accentContent };
-      case "info": return { bg: theme.info, iconColor: "#fff" };
-      case "success": return { bg: theme.success, iconColor: "#fff" };
-      case "warning": return { bg: theme.warning, iconColor: "#fff" };
-      case "error": return { bg: theme.error, iconColor: "#fff" };
-      case "ghost": return { bg: "transparent", iconColor: theme.baseContent };
-      case "outline": return { bg: "transparent", iconColor: theme.baseContent, border: theme.base300 };
-      default: return { bg: theme.primary, iconColor: theme.primaryContent };
+      case "primary":
+        return { bg: theme.primary, iconColor: theme.primaryContent };
+      case "secondary":
+        return { bg: theme.secondary, iconColor: theme.secondaryContent };
+      case "accent":
+        return { bg: theme.accent, iconColor: theme.accentContent };
+      case "info":
+        return { bg: theme.info, iconColor: "#fff" };
+      case "success":
+        return { bg: theme.success, iconColor: "#fff" };
+      case "warning":
+        return { bg: theme.warning, iconColor: "#fff" };
+      case "error":
+        return { bg: theme.error, iconColor: "#fff" };
+      case "ghost":
+        return { bg: "transparent", iconColor: theme.baseContent };
+      case "outline":
+        return {
+          bg: "transparent",
+          iconColor: theme.baseContent,
+          border: theme.base300,
+        };
+      default:
+        return { bg: theme.primary, iconColor: theme.primaryContent };
     }
   };
 
   const getSizeStyles = (): { size: number; iconSize: number } => {
     switch (size) {
-      case "sm": return { size: 36, iconSize: 18 };
-      case "md": return { size: 48, iconSize: 24 };
-      case "lg": return { size: 56, iconSize: 28 };
-      default: return { size: 48, iconSize: 24 };
+      case "sm":
+        return { size: 36, iconSize: 18 };
+      case "md":
+        return { size: 48, iconSize: 24 };
+      case "lg":
+        return { size: 56, iconSize: 28 };
+      default:
+        return { size: 48, iconSize: 24 };
     }
   };
 
@@ -77,7 +103,11 @@ export default function IconButton({
       {isLoading ? (
         <ActivityIndicator color={color || vStyles.iconColor} size="small" />
       ) : (
-        <Ionicons name={icon} size={sStyles.iconSize} color={color || vStyles.iconColor} />
+        <Ionicons
+          name={icon}
+          size={sStyles.iconSize}
+          color={color || vStyles.iconColor}
+        />
       )}
     </TouchableOpacity>
   );

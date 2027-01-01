@@ -13,6 +13,8 @@ import * as Speech from "expo-speech";
 import InfinityAnimation from "@/assets/animations/infinity.json";
 import { Colors } from "../../constants/Colors";
 import { useColorScheme } from "nativewind";
+import { translate } from "../../i18n";
+import { useLanguageStore } from "../../store/useLanguageStore";
 
 let ExpoSpeechRecognitionModule: any = null;
 let useSpeechRecognitionEvent = (event: string, callback: any) => {
@@ -30,7 +32,10 @@ try {
     useSpeechRecognitionEvent = speechRec.useSpeechRecognitionEvent;
   }
 } catch (e) {
-  console.warn("expo-speech-recognition native module not available in this build", e);
+  console.warn(
+    "expo-speech-recognition native module not available in this build",
+    e,
+  );
 }
 
 type VoicePhase = "idle" | "listening" | "thinking" | "speaking";
@@ -51,6 +56,8 @@ export default function VoiceMode({
   const { colorScheme } = useColorScheme();
   const colors = Colors[colorScheme ?? "light"];
   const isDark = colorScheme === "dark";
+  const language = useLanguageStore((s) => s.language);
+  const speechLocale = language === "hi" ? "hi-IN" : "en-US";
 
   const [phase, setPhase] = useState<VoicePhase>("idle");
   const [userText, setUserText] = useState("");
@@ -72,20 +79,21 @@ export default function VoiceMode({
   const startListening = useCallback(async () => {
     if (!isMounted.current) return;
     try {
-      const { status } = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
+      const { status } =
+        await ExpoSpeechRecognitionModule.requestPermissionsAsync();
       if (status !== "granted") return;
       setPhase("listening");
       setUserText("");
       setPartialText("");
       await ExpoSpeechRecognitionModule.start({
-        lang: "en-US",
+        lang: speechLocale,
         interimResults: true,
         continuous: false,
       });
     } catch (e) {
       console.log("STT start error", e);
     }
-  }, []);
+  }, [speechLocale]);
 
   const speakResponse = useCallback(
     (text: string) => {
@@ -93,7 +101,7 @@ export default function VoiceMode({
       Speech.speak(text, {
         rate: 0.95,
         pitch: 1.0,
-        language: "en-US",
+        language: speechLocale,
         onDone: () => {
           isSpeaking.current = false;
           if (isMounted.current) {
@@ -109,7 +117,7 @@ export default function VoiceMode({
         },
       });
     },
-    [startListening]
+    [startListening, speechLocale],
   );
 
   const handleUserSpeech = useCallback(
@@ -130,7 +138,7 @@ export default function VoiceMode({
         if (isMounted.current) startListening();
       }
     },
-    [onSendMessage, speakResponse, startListening]
+    [onSendMessage, speakResponse, startListening],
   );
 
   const handleClose = useCallback(() => {
@@ -162,7 +170,7 @@ export default function VoiceMode({
             easing: Easing.inOut(Easing.ease),
             useNativeDriver: true,
           }),
-        ])
+        ]),
       ).start();
     } else {
       pulseAnim.stopAnimation();
@@ -205,17 +213,28 @@ export default function VoiceMode({
   });
 
   useSpeechRecognitionEvent("end", () => {
-    if (isMounted.current && phase === "listening" && !partialText && !userText) {
+    if (
+      isMounted.current &&
+      phase === "listening" &&
+      !partialText &&
+      !userText
+    ) {
       setTimeout(() => startListening(), 500);
     }
   });
 
   // Phase labels and colors
   const phaseConfig = {
-    idle: { label: "Tap mic to start", color: colors.secondary },
-    listening: { label: "Listening...", color: "#22c55e" },
-    thinking: { label: `${aiName} is thinking...`, color: colors.primary },
-    speaking: { label: `${aiName} is speaking...`, color: "#8b5cf6" },
+    idle: { label: translate("voice.idle"), color: colors.secondary },
+    listening: { label: translate("voice.listening"), color: "#22c55e" },
+    thinking: {
+      label: translate("voice.thinking", { aiName }),
+      color: colors.primary,
+    },
+    speaking: {
+      label: translate("voice.speaking", { aiName }),
+      color: "#8b5cf6",
+    },
   };
 
   const config = phaseConfig[phase];
@@ -245,7 +264,17 @@ export default function VoiceMode({
       >
         {/* Top: Close button & Phase Badge */}
         <View style={{ width: "100%", alignItems: "center" }}>
-          <View style={{ width: "100%", flexDirection: "row", justifyContent: "flex-end", position: "absolute", top: 0, right: 0, zIndex: 10 }}>
+          <View
+            style={{
+              width: "100%",
+              flexDirection: "row",
+              justifyContent: "flex-end",
+              position: "absolute",
+              top: 0,
+              right: 0,
+              zIndex: 10,
+            }}
+          >
             <TouchableOpacity
               onPress={handleClose}
               style={{
@@ -293,7 +322,9 @@ export default function VoiceMode({
         </View>
 
         {/* Center: Lottie + pulse ring (ONLY the circle is here to ensure perfect centering) */}
-        <View style={{ alignItems: "center", justifyContent: "center", flex: 1 }}>
+        <View
+          style={{ alignItems: "center", justifyContent: "center", flex: 1 }}
+        >
           {/* Outer pulse ring shown when listening */}
           {phase === "listening" && (
             <Animated.View
@@ -320,10 +351,10 @@ export default function VoiceMode({
                 phase === "listening"
                   ? "#22c55e55"
                   : phase === "thinking"
-                  ? `${colors.primary}55`
-                  : phase === "speaking"
-                  ? "#8b5cf655"
-                  : `${colors.base200}`,
+                    ? `${colors.primary}55`
+                    : phase === "speaking"
+                      ? "#8b5cf655"
+                      : `${colors.base200}`,
               alignItems: "center",
               justifyContent: "center",
             }}
@@ -340,9 +371,17 @@ export default function VoiceMode({
         </View>
 
         {/* Middle-Bottom: Transcripts & AI responses */}
-        <View style={{ width: "100%", alignItems: "center", marginVertical: 16, minHeight: 80, justifyContent: "center" }}>
+        <View
+          style={{
+            width: "100%",
+            alignItems: "center",
+            marginVertical: 16,
+            minHeight: 80,
+            justifyContent: "center",
+          }}
+        >
           {/* User speech transcript */}
-          {(userText || partialText) ? (
+          {userText || partialText ? (
             <Text
               style={{
                 color: colors.baseContent,
@@ -438,7 +477,11 @@ export default function VoiceMode({
                 justifyContent: "center",
               }}
             >
-              <Ionicons name="hourglass-outline" size={28} color={colors.secondary} />
+              <Ionicons
+                name="hourglass-outline"
+                size={28}
+                color={colors.secondary}
+              />
             </View>
           ) : (
             <TouchableOpacity
@@ -465,7 +508,11 @@ export default function VoiceMode({
               textAlign: "center",
             }}
           >
-            {phase === "speaking" ? "Tap to interrupt" : phase === "listening" ? "Tap to stop" : "Tap to speak"}
+            {phase === "speaking"
+              ? translate("voice.tapToInterrupt")
+              : phase === "listening"
+                ? translate("voice.tapToStop")
+                : translate("voice.tapToSpeak")}
           </Text>
         </View>
       </Animated.View>

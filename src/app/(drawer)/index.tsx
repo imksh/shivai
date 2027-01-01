@@ -17,7 +17,7 @@ import { useRouter } from "expo-router";
 import { useColorScheme } from "nativewind";
 import { Colors } from "../../constants/Colors";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useChatStore } from "../../store/useChatStore";
+import { type Message, useChatStore } from "../../store/useChatStore";
 import { useStreamingStore } from "../../store/useStreamingStore";
 import { useDocumentStore } from "../../store/useDocumentStore";
 import { usePersonalizationStore } from "../../store/usePersonalizationStore";
@@ -25,8 +25,25 @@ import { useProfileStore } from "../../store/useProfileStore";
 import { useModelStore } from "../../store/useModelStore";
 import { usePromptStore } from "../../store/usePromptStore";
 import { aiService } from "../../services/ai.service";
+import {
+  CLOUD_PROVIDER_META,
+  type CloudChatMessage,
+  cloudAiService,
+} from "../../services/cloudAi.service";
+import { useCloudAiStore } from "../../store/useCloudAiStore";
+import { useLanguageStore } from "../../store/useLanguageStore";
+import {
+  getLocalizedPersonality,
+  getLocalizedPrompt,
+  translate,
+} from "../../i18n";
+import { appLog } from "../../store/useLogStore";
 import { documentService } from "../../services/document.service";
-import { webSearchService } from "../../services/webSearch.service";
+import {
+  shouldRunWebSearch,
+  webSearchService,
+} from "../../services/webSearch.service";
+import { clearChatTextSelection } from "../../utils/textSelection";
 import { toast } from "../../utils/toast";
 
 import VoiceMode from "../../components/chat/VoiceMode";
@@ -35,7 +52,8 @@ import MessageBubble from "../../components/chat/MessageBubble";
 import { Txt } from "../../components/common/Typography";
 import { Ionicons } from "@expo/vector-icons";
 import Badge from "@/components/ui/data-display/Badge";
-import BottomModal from "../../components/ui/BottomModal";
+import Drawer from "../../components/ui/Drawer";
+import Button from "../../components/ui/buttons/Button";
 import ImageViewer from "../../components/ui/data-display/ImageViewer";
 
 export default function ChatScreen() {
@@ -43,6 +61,7 @@ export default function ChatScreen() {
   const colors = Colors[colorScheme ?? "light"];
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  useLanguageStore((s) => s.language);
 
   const [inputText, setInputText] = useState("");
   const [attachedDocument, setAttachedDocument] = useState<any>(null);
@@ -51,6 +70,9 @@ export default function ChatScreen() {
   const [waitingForModel, setWaitingForModel] = useState(false);
   const scrollViewRef = useRef<ScrollView>(null);
   const isNearBottom = useRef(true);
+  const tapStartRef = useRef<{ x: number; y: number; time: number } | null>(
+    null,
+  );
 
   const {
     sessions,
@@ -71,27 +93,50 @@ export default function ChatScreen() {
   const { profile } = useProfileStore();
   const isModelLoaded = useModelStore((state) => state.isModelLoaded);
   const activeModelId = useModelStore((state) => state.activeModelId);
+  const {
+    mode: aiMode,
+    activeProvider,
+    apiKeys,
+    selectedModels,
+  } = useCloudAiStore();
+
+  const activeCloudKey = apiKeys[activeProvider];
+  const isCloudModeActive = aiMode === "cloud" && Boolean(activeCloudKey);
+  const activeCloudMeta = CLOUD_PROVIDER_META[activeProvider];
+  const canChat = isCloudModeActive || Boolean(activeModelId);
+  const isReadyToChat = isCloudModeActive || isModelLoaded;
 
   const activeSession = sessions.find((s) => s.id === activeSessionId);
-  const messages = React.useMemo(() => activeSession?.messages || [], [activeSession?.messages]);
+  const messages = React.useMemo(
+    () => activeSession?.messages || [],
+    [activeSession?.messages],
+  );
 
   // During streaming, inject the live content into the last (assistant) message
   // without touching the persisted store at all.
   const displayMessages = React.useMemo(() => {
-    if (!isStreaming || messages.length === 0 || streamingSessionId !== activeSessionId) return messages;
+    if (
+      !isStreaming ||
+      messages.length === 0 ||
+      streamingSessionId !== activeSessionId
+    )
+      return messages;
     const last = messages[messages.length - 1];
-    if (last.role !== 'assistant') return messages;
-    return [
-      ...messages.slice(0, -1),
-      { ...last, content: streamingContent },
-    ];
-  }, [messages, isStreaming, streamingContent, streamingSessionId, activeSessionId]);
+    if (last.role !== "assistant") return messages;
+    return [...messages.slice(0, -1), { ...last, content: streamingContent }];
+  }, [
+    messages,
+    isStreaming,
+    streamingContent,
+    streamingSessionId,
+    activeSessionId,
+  ]);
 
   useEffect(() => {
     setTimeout(() => {
       scrollViewRef.current?.scrollToEnd({ animated: true });
     }, 100);
-  // Scroll when a new message is added (length change), not on every token
+    // Scroll when a new message is added (length change), not on every token
   }, [messages.length, isGenerating]);
 
   useEffect(() => {
@@ -113,7 +158,9 @@ export default function ChatScreen() {
 
   useEffect(() => {
     if (isModelLoaded && waitingForModel) {
-      toast.success(`${profile.aiName || "ShivAi"} is ready!`);
+      toast.success(
+        translate("chat.aiReady", { aiName: profile.aiName || "ShivAi" }),
+      );
       setTimeout(() => setWaitingForModel(false), 0);
     }
   }, [isModelLoaded, waitingForModel, profile.aiName]);
@@ -126,7 +173,7 @@ export default function ChatScreen() {
     try {
       const file = await documentService.pickDocument();
       if (file) {
-        toast.info("Extracting text...");
+        toast.info(translate("chat.extractingText"));
         const text = await documentService.extractText(file.uri, file.mimeType);
         const newDoc = {
           id: Date.now().toString(),
@@ -138,21 +185,144 @@ export default function ChatScreen() {
         };
         useDocumentStore.getState().addDocument(newDoc);
         setAttachedDocument(newDoc);
-        toast.success("Document attached to this chat!");
+        toast.success(translate("chat.docAttached"));
       }
     } catch {
-      toast.error("Failed to attach document");
+      toast.error(translate("chat.docAttachFailed"));
     }
   };
 
   const handleStop = () => {
-    aiService.stop();
+    if (isCloudModeActive) {
+      cloudAiService.stop();
+    } else {
+      aiService.stop();
+    }
     // Flush whatever streamed before stop into the persisted store
     const partial = useStreamingStore.getState().streamingContent;
     const sessionId = useStreamingStore.getState().streamingSessionId;
     useStreamingStore.getState().stopStreaming();
-    updateLastMessage(partial || "[Cancelled]", sessionId);
+    updateLastMessage(partial || translate("chat.cancelled"), sessionId);
     setIsGenerating(false);
+  };
+
+  const formatHistoryContent = (
+    m: Message,
+    maxAttachmentChars: number,
+  ): string => {
+    const extracted = m.attachedMedia?.extractedText?.trim();
+    if (!extracted) return m.content;
+    const label = m.attachedMedia?.type?.startsWith("image")
+      ? `OCR Text From Attached Image "${m.attachedMedia?.name || "image"}"`
+      : `Attached Document "${m.attachedMedia?.name || "file"}"`;
+    const clipped =
+      extracted.length > maxAttachmentChars
+        ? `${extracted.slice(0, maxAttachmentChars)}...`
+        : extracted;
+    return `[${label}:\n${clipped}]\n\n${m.content}`;
+  };
+
+  const buildFormattedMessages = (
+    historyMessages: Message[],
+    userPrompt: string,
+    systemContext: string,
+  ): CloudChatMessage[] => {
+    const formatted: CloudChatMessage[] = [];
+    const appendHistory = (slice: Message[], recentChars: number) => {
+      let lastAttachedIndex = -1;
+      for (let i = slice.length - 1; i >= 0; i--) {
+        if (slice[i].attachedMedia?.extractedText?.trim()) {
+          lastAttachedIndex = i;
+          break;
+        }
+      }
+      slice.forEach((m, idx) => {
+        if (
+          (m.role === "user" || m.role === "assistant") &&
+          m.content.trim().length > 0
+        ) {
+          const budget = idx === lastAttachedIndex ? recentChars : 450;
+          formatted.push({
+            role: m.role,
+            content: formatHistoryContent(m, budget),
+          });
+        }
+      });
+    };
+
+    if (isCloudModeActive) {
+      if (systemContext) {
+        formatted.push({ role: "system", content: systemContext });
+      }
+      appendHistory(historyMessages.slice(-12), 3500);
+      formatted.push({ role: "user", content: userPrompt });
+      return formatted;
+    }
+
+    // Tiny local models often misparse or ignore the "system" role.
+    // By injecting rules as a conversational "dummy turn", they follow instructions perfectly.
+    if (systemContext) {
+      formatted.push({
+        role: "user",
+        content: `System Instructions:\n${systemContext}`,
+      });
+      formatted.push({
+        role: "assistant",
+        content: "Understood. I will follow these instructions naturally.",
+      });
+    }
+    const historyTurnLimit = aiService.getHistoryTurnLimit();
+    appendHistory(historyMessages.slice(-historyTurnLimit), 2200);
+    formatted.push({ role: "user", content: userPrompt });
+    return formatted;
+  };
+
+  const dispatchCompletion = async (
+    formattedMessages: CloudChatMessage[],
+    onComplete: () => void,
+    options?: { temperature?: number },
+  ) => {
+    const onToken = (tokens: string) => {
+      useStreamingStore.getState().appendTokens(tokens);
+    };
+
+    if (isCloudModeActive && activeCloudKey) {
+      const targetModel =
+        selectedModels[activeProvider] || activeCloudMeta.defaultModel;
+      appLog.info("Chat", `Dispatching via Cloud AI (${activeProvider})`, {
+        model: targetModel,
+        messageCount: formattedMessages.length,
+        temperature: options?.temperature,
+      });
+      await cloudAiService.generateResponse({
+        provider: activeProvider,
+        apiKey: activeCloudKey,
+        model: targetModel,
+        messages: formattedMessages,
+        temperature: options?.temperature,
+        onToken,
+        onComplete,
+        onModelResolved: (resolvedModel, liveModels) => {
+          const store = useCloudAiStore.getState();
+          if (liveModels.length > 0) {
+            store.setAvailableModels(activeProvider, liveModels);
+          }
+          store.setSelectedModel(activeProvider, resolvedModel);
+        },
+      });
+      return;
+    }
+
+    appLog.info("Chat", "Dispatching via Local AI (llama.rn)", {
+      messageCount: formattedMessages.length,
+      temperature: options?.temperature,
+    });
+    await aiService.generateResponse(
+      formattedMessages,
+      onToken,
+      onComplete,
+      options,
+    );
   };
 
   // Voice mode: send message and return AI response as plain string
@@ -161,6 +331,9 @@ export default function ChatScreen() {
     if (!currentSessionId) {
       currentSessionId = createSession();
     }
+    const historyBeforeVoice =
+      useChatStore.getState().sessions.find((s) => s.id === currentSessionId)
+        ?.messages ?? [];
 
     addMessage({
       id: Date.now().toString(),
@@ -174,20 +347,11 @@ export default function ChatScreen() {
         useProfileStore.getState().profile.aiName || "ShivAi",
       );
 
-    const recentMessages = messages.slice(-4);
-    
-    const formattedMessages: { role: string; content: string }[] = [];
-    
-    // Tiny models often misparse or ignore the "system" role.
-    // By injecting rules as a conversational "dummy turn", they follow instructions perfectly.
-    if (systemContext) {
-      formattedMessages.push({ role: "user", content: `System Instructions:\n${systemContext}` });
-      formattedMessages.push({ role: "assistant", content: "Understood. I will strictly follow these instructions." });
-    }
-    recentMessages.forEach((m) => {
-      formattedMessages.push({ role: m.role, content: m.content });
-    });
-    formattedMessages.push({ role: "user", content: text });
+    const formattedMessages = buildFormattedMessages(
+      historyBeforeVoice,
+      text,
+      systemContext,
+    );
 
     addMessage({
       id: (Date.now() + 1).toString(),
@@ -199,27 +363,26 @@ export default function ChatScreen() {
 
     let finalVoiceResponse = "";
     try {
-      await aiService.generateResponse(
-        formattedMessages,
-        (tokens) => {
-          // Tokens go to the fast in-memory store — no AsyncStorage writes
-          useStreamingStore.getState().appendTokens(tokens);
-        },
-        () => {
-          // Generation done — flush final content to the persisted store once
-          if (!useStreamingStore.getState().isStreaming) return;
-          finalVoiceResponse = useStreamingStore.getState().streamingContent;
-          useStreamingStore.getState().stopStreaming();
-          updateLastMessage(finalVoiceResponse, currentSessionId);
-          setIsGenerating(false);
-        },
-      );
+      await dispatchCompletion(formattedMessages, () => {
+        // Generation done — flush final content to the persisted store once
+        if (!useStreamingStore.getState().isStreaming) return;
+        finalVoiceResponse = useStreamingStore.getState().streamingContent;
+        useStreamingStore.getState().stopStreaming();
+        updateLastMessage(finalVoiceResponse, currentSessionId);
+        setIsGenerating(false);
+      });
     } catch (e: any) {
-      if (!useStreamingStore.getState().isStreaming) return "";
-      finalVoiceResponse = useStreamingStore.getState().streamingContent;
+      const errorMessage = (e as any)?.message || "Unknown error";
+      appLog.error("Chat", `Voice generation failed: ${errorMessage}`, e);
+      if (!useStreamingStore.getState().isStreaming) {
+        setIsGenerating(false);
+        return "";
+      }
       useStreamingStore.getState().stopStreaming();
-      updateLastMessage(`Error: ${(e as any)?.message || "Unknown error"}`, currentSessionId);
+      updateLastMessage(`Error: ${errorMessage}`, currentSessionId);
+      toast.error(errorMessage);
       setIsGenerating(false);
+      return "";
     }
     return finalVoiceResponse;
   };
@@ -228,91 +391,130 @@ export default function ChatScreen() {
     const text = inputText.trim();
     if (!text) return;
 
-    if (!activeModelId) {
-      toast.error("Please select a model first");
+    if (aiMode === "cloud" && !activeCloudKey) {
+      toast.error(translate("chat.addCloudKeyError"));
       return;
     }
 
-    if (!isModelLoaded) {
-      setWaitingForModel(true);
-      toast.info("AI model is loading...", "It will be ready in a few seconds.");
-      return;
+    if (!isCloudModeActive) {
+      if (!activeModelId) {
+        toast.error(translate("chat.selectModelOrCloudError"));
+        return;
+      }
+
+      if (!isModelLoaded) {
+        setWaitingForModel(true);
+        toast.info(translate("chat.modelLoadingWait"));
+        return;
+      }
     }
 
     let currentSessionId = activeSessionId;
     if (!currentSessionId) {
       currentSessionId = createSession(); // createSession handles initial active state
     }
+    const historyBeforeSend =
+      useChatStore.getState().sessions.find((s) => s.id === currentSessionId)
+        ?.messages ?? [];
 
+    const currentAttachment = attachedDocument;
+    const now = Date.now();
     addMessage({
-      id: Date.now().toString(),
+      id: now.toString(),
       role: "user",
       content: text,
-      attachedMedia: attachedDocument
+      attachedMedia: currentAttachment
         ? {
-            type: attachedDocument.type,
-            path: attachedDocument.path,
-            name: attachedDocument.name,
+            type: currentAttachment.type,
+            path: currentAttachment.path,
+            name: currentAttachment.name,
+            extractedText: currentAttachment.content,
           }
         : undefined,
     });
 
+    // Insert empty assistant bubble & start streaming immediately so typing indicator shows with 0 delay
+    addMessage({
+      id: (now + 1).toString(),
+      role: "assistant",
+      content: "",
+    });
     setInputText("");
+    if (currentAttachment) {
+      setAttachedDocument(null);
+    }
     setIsGenerating(true);
+    useStreamingStore.getState().startStreaming(currentSessionId);
+    requestAnimationFrame(() => {
+      scrollViewRef.current?.scrollToEnd({ animated: true });
+    });
 
     const systemContext = usePersonalizationStore
       .getState()
       .getFormattedSystemPrompt(
         useProfileStore.getState().profile.aiName || "ShivAi",
       );
-    let finalPrompt = text;
-
-    if (attachedDocument) {
-      finalPrompt = `[Attached Document/Image Context:\n${attachedDocument.content}]\n\nUser Question: ${text}`;
-      setAttachedDocument(null);
-    } else if (documents.length > 0) {
-      const context = documentService.searchDocuments(text, documents);
-      if (context) {
-        finalPrompt = `${context}\n\nUser Question: ${text}`;
-      }
-    } else if (useProfileStore.getState().profile.useWebSearch) {
-      const webContext = await webSearchService.search(text);
-      if (webContext) {
-        finalPrompt = `Here is some real-time context from the web:\n${webContext}\n\nUser Question: ${text}`;
-      }
-    }
-
-    // Build chat history context (last 4 messages for fast mobile evaluation)
-    const recentMessages = messages.slice(-4);
-    
-    const formattedMessages: { role: string; content: string }[] = [];
-    
-    // Inject system rules as a dummy conversational turn for reliable small-model parsing
-    if (systemContext) {
-      formattedMessages.push({ role: "user", content: `System Instructions:\n${systemContext}` });
-      formattedMessages.push({ role: "assistant", content: "Understood. I will strictly follow these instructions." });
-    }
-    recentMessages.forEach((m) => {
-      formattedMessages.push({ role: m.role, content: m.content });
-    });
-    formattedMessages.push({ role: "user", content: finalPrompt });
-
-    addMessage({
-      id: (Date.now() + 1).toString(),
-      role: "assistant",
-      content: "",
-    });
-
-    // Start streaming into the fast in-memory store
-    useStreamingStore.getState().startStreaming(currentSessionId);
 
     try {
-      await aiService.generateResponse(
+      let finalPrompt = text;
+      let contextSource:
+        "attachment" | "localRag" | "webSearch" | "directChat" = "directChat";
+
+      if (currentAttachment) {
+        contextSource = "attachment";
+        const isImageAttachment = currentAttachment.type?.startsWith("image");
+        finalPrompt = isImageAttachment
+          ? `[OCR Text Extracted From Attached Image "${currentAttachment.name}":\n${currentAttachment.content}]\n\nInstruction: Answer strictly based on the extracted text above. Do not invent visual objects not mentioned in the text.\n\nUser Question: ${text}`
+          : `[Attached Document "${currentAttachment.name}" Context:\n${currentAttachment.content}]\n\nUser Question: ${text}`;
+      } else {
+        const docContext =
+          documents.length > 0
+            ? documentService.searchDocuments(text, documents)
+            : "";
+
+        if (docContext) {
+          contextSource = "localRag";
+          finalPrompt = `${docContext}\n\nUser Question: ${text}`;
+        } else if (
+          useProfileStore.getState().profile.useWebSearch &&
+          shouldRunWebSearch(text)
+        ) {
+          const previousUserQueries = historyBeforeSend
+            .filter((m) => m.role === "user" && m.content.trim().length > 0)
+            .slice(-2)
+            .map((m) => m.content);
+          const webContext = await webSearchService.search(
+            text,
+            previousUserQueries,
+          );
+          if (!useStreamingStore.getState().isStreaming) return;
+          if (webContext) {
+            contextSource = "webSearch";
+            finalPrompt = `Live Web & News Results (summarize the actual events, facts, and headlines directly in your own words; do NOT tell the user to check external websites or subscribe to newsletters):\n${webContext}\n\nUser Question: ${text}`;
+          }
+        }
+      }
+
+      const isCodeOrMath =
+        /```|\b(?:code|function|bug|error|python|javascript|typescript|sql|algorithm|equation|solve|calculate)\b/i.test(
+          text,
+        );
+      const targetTemperature =
+        contextSource !== "directChat" || isCodeOrMath ? 0.25 : 0.55;
+
+      appLog.info("Chat", `Prompt mode resolved: ${contextSource}`, {
+        queryLength: text.length,
+        temperature: targetTemperature,
+      });
+
+      const formattedMessages = buildFormattedMessages(
+        historyBeforeSend,
+        finalPrompt,
+        systemContext,
+      );
+
+      await dispatchCompletion(
         formattedMessages,
-        (tokens) => {
-          // Accumulate tokens in memory — zero AsyncStorage writes during generation
-          useStreamingStore.getState().appendTokens(tokens);
-        },
         () => {
           // Generation complete — write to persisted store exactly once
           if (!useStreamingStore.getState().isStreaming) return;
@@ -321,12 +523,18 @@ export default function ChatScreen() {
           updateLastMessage(finalContent, currentSessionId);
           setIsGenerating(false);
         },
+        { temperature: targetTemperature },
       );
     } catch (error: any) {
-      if (!useStreamingStore.getState().isStreaming) return;
-      console.error("Chat Error:", error);
+      const errorMessage = error?.message || "Unknown error occurred";
+      appLog.error("Chat", `Chat generation failed: ${errorMessage}`, error);
+      if (!useStreamingStore.getState().isStreaming) {
+        setIsGenerating(false);
+        return;
+      }
       useStreamingStore.getState().stopStreaming();
-      updateLastMessage(`Error: ${error?.message || "Unknown error occurred"}`, currentSessionId);
+      updateLastMessage(`Error: ${errorMessage}`, currentSessionId);
+      toast.error(errorMessage);
       setIsGenerating(false);
     }
   };
@@ -334,11 +542,40 @@ export default function ChatScreen() {
   const headerHeightOffset = Platform.OS === "ios" ? 90 : 64 + insets.top;
 
   return (
-    <View className="flex-1 bg-base-100">
-      {activeModelId && !isModelLoaded && (
+    <View
+      className="flex-1 bg-base-100"
+      onTouchStart={(e) => {
+        tapStartRef.current = {
+          x: e.nativeEvent.pageX,
+          y: e.nativeEvent.pageY,
+          time: Date.now(),
+        };
+      }}
+      onTouchEnd={(e) => {
+        const start = tapStartRef.current;
+        tapStartRef.current = null;
+        if (!start) return;
+        const dx = Math.abs(e.nativeEvent.pageX - start.x);
+        const dy = Math.abs(e.nativeEvent.pageY - start.y);
+        const dt = Date.now() - start.time;
+        if (dx < 8 && dy < 8 && dt < 250) {
+          clearChatTextSelection();
+        }
+      }}
+    >
+      {!isCloudModeActive && activeModelId && !isModelLoaded && (
         <View className="bg-primary/10 px-4 py-2 flex-row items-center justify-center border-b border-primary/20">
-          <ActivityIndicator size="small" color={colors.primary} style={{ marginRight: 8 }} />
-          <Txt variant="sm" weight="medium" className="text-primary">
+          <ActivityIndicator
+            size="small"
+            color={colors.primary}
+            style={{ marginRight: 8 }}
+          />
+          <Txt
+            variant="sm"
+            weight="medium"
+            className="text-primary"
+            t="chat.loadingModelBanner"
+          >
             Loading AI Model into memory...
           </Txt>
         </View>
@@ -351,6 +588,7 @@ export default function ChatScreen() {
         {/* Messages List */}
         <ScrollView
           ref={scrollViewRef}
+          showsVerticalScrollIndicator={false}
           className="flex-1"
           scrollEventThrottle={16}
           onScroll={(e) => {
@@ -368,7 +606,7 @@ export default function ChatScreen() {
           }}
           onContentSizeChange={() => {
             if (isNearBottom.current) {
-              scrollViewRef.current?.scrollToEnd({ animated: true });
+              scrollViewRef.current?.scrollToEnd({ animated: !isStreaming });
             }
           }}
         >
@@ -381,8 +619,14 @@ export default function ChatScreen() {
                 style={{ width: 100, height: 100 }}
               />
               <Badge
-                label="Privacy Matters"
-                variant="primary"
+                label={
+                  isCloudModeActive
+                    ? translate("chat.cloudBadge", {
+                        provider: activeCloudMeta.shortLabel,
+                      })
+                    : translate("chat.privacyBadge")
+                }
+                variant={isCloudModeActive ? "info" : "primary"}
                 soft
                 size="sm"
                 className="mx-auto mt-4 mb-2"
@@ -391,20 +635,43 @@ export default function ChatScreen() {
                 variant="xl"
                 weight="bold"
                 className="text-center text-base-content mb-2"
+                t={
+                  isCloudModeActive
+                    ? "chat.cloudAssistantTitle"
+                    : "chat.localAssistantTitle"
+                }
+                params={{ aiName: profile.aiName || "ShivAi" }}
               >
-                {profile.aiName || "ShivAi"} Local Assistant
+                {profile.aiName || "ShivAi"}{" "}
+                {isCloudModeActive ? "Cloud Assistant" : "Local Assistant"}
               </Txt>
               <Txt variant="base" className="text-secondary text-center mb-8">
-                100% Privacy-First & Offline AI
+                {isCloudModeActive
+                  ? translate("chat.cloudSubtitle", {
+                      provider: activeCloudMeta.name,
+                      model:
+                        selectedModels[activeProvider] ||
+                        activeCloudMeta.defaultModel,
+                    })
+                  : translate("chat.offlineSubtitle")}
               </Txt>
 
-              {!activeModelId && (
+              {!canChat && (
                 <TouchableOpacity
                   className="bg-primary px-6 py-3 rounded-full flex-row items-center mt-2 shadow-sm"
                   onPress={() => router.push("/models")}
                 >
-                  <Ionicons name="cube" size={20} color={colors.primaryContent} style={{ marginRight: 8 }} />
-                  <Txt weight="bold" style={{ color: colors.primaryContent }}>
+                  <Ionicons
+                    name="cube"
+                    size={20}
+                    color={colors.primaryContent}
+                    style={{ marginRight: 8 }}
+                  />
+                  <Txt
+                    weight="bold"
+                    style={{ color: colors.primaryContent }}
+                    t="chat.selectModelCta"
+                  >
                     Select a Model
                   </Txt>
                 </TouchableOpacity>
@@ -430,7 +697,14 @@ export default function ChatScreen() {
                 if (attachedDocument.type?.startsWith("image")) {
                   setImageViewerVisible(true);
                 } else {
-                  toast.info("Document attached", attachedDocument.name);
+                  router.push({
+                    pathname: "/doc-viewer",
+                    params: {
+                      url: attachedDocument.path,
+                      name: attachedDocument.name,
+                      mimeType: attachedDocument.type,
+                    },
+                  });
                 }
               }}
               className="flex-row items-center flex-1"
@@ -485,76 +759,106 @@ export default function ChatScreen() {
           </View>
         )}
 
-        {/* ChatGPT Style Floating Input Row */}
+        {/* Simple Floating Input Capsule (File + Input + Mic + Send) */}
         <View
-          className="flex-row items-end px-3 pt-2 bg-base-100"
+          className="px-3 pt-2 bg-base-100"
           style={{ paddingBottom: Math.max(insets.bottom, 12) }}
         >
-          {/* Main Input Capsule */}
-          <View className="flex-1 flex-row items-end bg-base-200 rounded-3xl px-3.5 py-1.5 min-h-[52px] max-h-[120px] border border-base-300">
-            {/* Plus Attachment Button */}
+          <View className="flex-row items-end bg-base-200 rounded-[28px] px-2.5 py-1.5 min-h-[52px] max-h-[120px] border border-base-300">
+            {/* File Upload Icon */}
             <TouchableOpacity
-              className="w-8 h-8 rounded-full items-center justify-center mr-1.5 mb-1"
+              className="w-9 h-9 rounded-full items-center justify-center mb-0.5"
               onPress={handleUploadAttachment}
+              activeOpacity={0.7}
             >
-              <Ionicons name="add" size={26} color={colors.baseContent} />
+              <Ionicons name="add" size={24} color={colors.baseContent} />
             </TouchableOpacity>
 
-            {/* Main Text Input */}
+            {/* Text Input */}
             <TextInput
               placeholder={
-                !activeModelId
-                  ? "Select a model from menu first"
-                  : "Reply to " + (profile.aiName || "ShivAi")
+                !canChat
+                  ? translate("chat.inputPlaceholderDisabled")
+                  : translate("chat.inputPlaceholder", {
+                      aiName: profile.aiName || "ShivAi",
+                    })
               }
               placeholderTextColor={colors.secondary}
               value={inputText}
               onChangeText={setInputText}
+              onFocus={clearChatTextSelection}
               multiline
-              editable={!!activeModelId}
+              editable={canChat}
               style={{
                 flex: 1,
-                fontSize: 16,
+                fontSize: 15.5,
                 color: colors.baseContent,
-                paddingVertical: 10,
+                paddingHorizontal: 6,
+                paddingVertical: 8,
                 maxHeight: 100,
-                opacity: !activeModelId ? 0.5 : 1,
+                opacity: !canChat ? 0.5 : 1,
               }}
             />
 
-            {/* Mic inside Input Capsule — opens Voice Mode */}
+            {/* Mic */}
             <TouchableOpacity
-              className="p-1.5 ml-1 mb-1"
+              className="w-9 h-9 rounded-full items-center justify-center mb-0.5"
               onPress={() => {
-                if (!isModelLoaded) {
+                if (!isReadyToChat) {
                   setWaitingForModel(true);
-                  toast.info("AI model is loading... It will be ready in a few seconds.");
+                  toast.info(translate("chat.modelLoadingWait"));
                 } else {
                   setIsVoiceMode(true);
                 }
               }}
+              activeOpacity={0.7}
             >
-              <Ionicons name="mic-outline" size={22} color={colors.primary} />
+              <Ionicons name="mic-outline" size={21} color={colors.primary} />
             </TouchableOpacity>
-          </View>
 
-          {/* Send or Stop Button on Far Right */}
-          <TouchableOpacity
-            className={`${isGenerating ? "bg-error" : "bg-primary"} w-12 h-12 rounded-full items-center justify-center ml-2 shadow-md mb-2`}
-            onPress={isGenerating ? handleStop : handleSend}
-            activeOpacity={0.7}
-          >
-            <Ionicons
-              name={isGenerating ? "stop" : "arrow-up"}
-              size={24}
-              color={isGenerating ? colors.errorContent : colors.primaryContent}
-            />
-          </TouchableOpacity>
+            {/* Send / Stop Inside */}
+            {(() => {
+              const hasContent = Boolean(inputText.trim() || attachedDocument);
+              const isSendActive = isGenerating || (canChat && hasContent);
+              return (
+                <TouchableOpacity
+                  onPress={isGenerating ? handleStop : handleSend}
+                  activeOpacity={0.75}
+                  style={{
+                    width: 36,
+                    height: 36,
+                    borderRadius: 18,
+                    marginLeft: 4,
+                    marginBottom: 2,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    backgroundColor: isGenerating
+                      ? colors.primary
+                      : isSendActive
+                        ? colors.primary
+                        : colors.base300,
+                  }}
+                >
+                  <Ionicons
+                    name={isGenerating ? "stop" : "arrow-up"}
+                    size={isGenerating ? 16 : 20}
+                    color={
+                      isGenerating
+                        ? colors.errorContent
+                        : isSendActive
+                          ? colors.primaryContent
+                          : colors.secondary
+                    }
+                  />
+                </TouchableOpacity>
+              );
+            })()}
+          </View>
         </View>
       </KeyboardAvoidingView>
 
       {/* AI Behavior Selection Modal */}
-      <BottomModal
+      <Drawer
         isOpen={usePersonalizationStore(
           (state) => state.isPromptLibraryVisible,
         )}
@@ -562,26 +866,26 @@ export default function ChatScreen() {
           usePersonalizationStore.getState().setPromptLibraryVisible(false)
         }
         heightPercent={0.65}
-      >
-        <View className="flex-row justify-between items-center mb-4">
-          <Txt variant="xl" weight="bold">
-            AI Personalities
-          </Txt>
-          <TouchableOpacity
+        title={translate("chat.personalitiesTitle")}
+        subtitle={translate("chat.personalitiesSubtitle")}
+        titlePosition="left"
+        paddingHorizontal="px-5"
+        scrollContainer
+        footer={
+          <Button
+            label={translate("common.close")}
+            variant="ghost"
+            isFullWidth
             onPress={() =>
               usePersonalizationStore.getState().setPromptLibraryVisible(false)
             }
-          >
-            <Ionicons name="close" size={24} color={colors.baseContent} />
-          </TouchableOpacity>
-        </View>
-        <Txt className="text-secondary mb-4">
-          Select an AI personality or behavior profile:
-        </Txt>
-
+          />
+        }
+      >
         {usePersonalizationStore((state) => state.profiles).map((profile) => {
           const isActive =
             usePersonalizationStore.getState().activeProfileId === profile.id;
+          const localized = getLocalizedPersonality(profile);
 
           return (
             <TouchableOpacity
@@ -592,7 +896,9 @@ export default function ChatScreen() {
                 usePersonalizationStore
                   .getState()
                   .setPromptLibraryVisible(false);
-                toast.success(`Profile set to: ${profile.title}`);
+                toast.success(
+                  translate("chat.profileSetToast", { title: localized.title }),
+                );
               }}
             >
               <Ionicons
@@ -604,7 +910,7 @@ export default function ChatScreen() {
               <View className="flex-1">
                 <View className="flex-row items-center">
                   <Txt weight="bold" className={isActive ? "text-primary" : ""}>
-                    {profile.title}
+                    {localized.title}
                   </Txt>
                   {isActive && (
                     <Ionicons
@@ -616,41 +922,43 @@ export default function ChatScreen() {
                   )}
                 </View>
                 <Txt className="text-secondary text-xs mt-1" numberOfLines={1}>
-                  {profile.prompt}
+                  {localized.prompt}
                 </Txt>
               </View>
             </TouchableOpacity>
           );
         })}
-      </BottomModal>
+      </Drawer>
 
       {/* Prompt Library Modal */}
-      <BottomModal
+      <Drawer
         isOpen={usePromptStore((state) => state.isPromptModalVisible)}
         onClose={() => usePromptStore.getState().setPromptModalVisible(false)}
         heightPercent={0.65}
+        title={translate("chat.promptLibraryTitle")}
+        subtitle={translate("chat.promptLibrarySubtitle")}
+        titlePosition="left"
+        paddingHorizontal="px-5"
+        scrollContainer
+        footer={
+          <Button
+            label={translate("common.close")}
+            variant="ghost"
+            isFullWidth
+            onPress={() =>
+              usePromptStore.getState().setPromptModalVisible(false)
+            }
+          />
+        }
       >
-        <View className="flex-row justify-between items-center mb-4">
-          <Txt variant="xl" weight="bold">
-            Prompt Library
-          </Txt>
-          <TouchableOpacity
-            onPress={() => usePromptStore.getState().setPromptModalVisible(false)}
-          >
-            <Ionicons name="close" size={24} color={colors.baseContent} />
-          </TouchableOpacity>
-        </View>
-        <Txt className="text-secondary mb-4">
-          Select a quick prompt to start:
-        </Txt>
-
-        <ScrollView showsVerticalScrollIndicator={false}>
-          {usePromptStore((state) => state.prompts).map((prompt) => (
+        {usePromptStore((state) => state.prompts).map((prompt) => {
+          const localized = getLocalizedPrompt(prompt);
+          return (
             <TouchableOpacity
               key={prompt.id}
               className="flex-row items-center p-3 mb-2 rounded-xl bg-base-200"
               onPress={() => {
-                setInputText(prompt.prompt);
+                setInputText(localized.prompt);
                 usePromptStore.getState().setPromptModalVisible(false);
               }}
             >
@@ -662,19 +970,25 @@ export default function ChatScreen() {
               />
               <View className="flex-1">
                 <View className="flex-row items-center">
-                  <Txt weight="bold">{prompt.title}</Txt>
+                  <Txt weight="bold">{localized.title}</Txt>
                   {prompt.isCustom && (
-                    <Badge label="CUSTOM" variant="warning" soft size="sm" className="ml-2" />
+                    <Badge
+                      label={translate("chat.customBadge")}
+                      variant="warning"
+                      soft
+                      size="sm"
+                      className="ml-2"
+                    />
                   )}
                 </View>
                 <Txt className="text-secondary text-xs mt-1" numberOfLines={2}>
-                  {prompt.prompt}
+                  {localized.prompt}
                 </Txt>
               </View>
             </TouchableOpacity>
-          ))}
-        </ScrollView>
-      </BottomModal>
+          );
+        })}
+      </Drawer>
 
       {/* Voice Mode Overlay */}
       <VoiceMode

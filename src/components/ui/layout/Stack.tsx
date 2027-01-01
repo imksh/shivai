@@ -5,7 +5,13 @@ export interface StackProps extends ViewProps {
   direction?: "row" | "column";
   spacing?: number;
   align?: FlexAlignType;
-  justify?: "flex-start" | "flex-end" | "center" | "space-between" | "space-around" | "space-evenly";
+  justify?:
+    | "flex-start"
+    | "flex-end"
+    | "center"
+    | "space-between"
+    | "space-around"
+    | "space-evenly";
 }
 
 export default function Stack({
@@ -20,7 +26,12 @@ export default function Stack({
   return (
     <View
       style={[
-        { flexDirection: direction, gap: spacing, alignItems: align, justifyContent: justify },
+        {
+          flexDirection: direction,
+          gap: spacing,
+          alignItems: align,
+          justifyContent: justify,
+        },
         style,
       ]}
       {...props}
@@ -30,5 +41,9 @@ export default function Stack({
   );
 }
 
-export const HStack = (props: Omit<StackProps, "direction">) => <Stack direction="row" {...props} />;
-export const VStack = (props: Omit<StackProps, "direction">) => <Stack direction="column" {...props} />;
+export const HStack = (props: Omit<StackProps, "direction">) => (
+  <Stack direction="row" {...props} />
+);
+export const VStack = (props: Omit<StackProps, "direction">) => (
+  <Stack direction="column" {...props} />
+);

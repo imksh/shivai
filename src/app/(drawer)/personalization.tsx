@@ -1,27 +1,37 @@
 import React, { useState } from "react";
-import { View, ScrollView, TouchableOpacity, TextInput } from "react-native";
+import { ScrollView, TouchableOpacity, View } from "react-native";
 import { useColorScheme } from "nativewind";
-import { Colors } from "../../constants/Colors";
 import { Ionicons } from "@expo/vector-icons";
+import { Colors } from "../../constants/Colors";
 import { Txt } from "../../components/common/Typography";
 import Card from "@/components/ui/data-display/Card";
 import Switch from "@/components/ui/inputs/Switch";
 import Badge from "@/components/ui/data-display/Badge";
 import Button from "@/components/ui/buttons/Button";
 import IconButton from "@/components/ui/buttons/IconButton";
+import Input from "@/components/ui/inputs/Input";
+import TextArea from "@/components/ui/inputs/TextArea";
+import ScrollContainer from "@/components/ui/layout/ScrollContainer";
+import { HStack } from "@/components/ui/layout/Stack";
 import { usePersonalizationStore } from "../../store/usePersonalizationStore";
+import { useLanguageStore } from "../../store/useLanguageStore";
+import { getLocalizedPersonality, translate } from "../../i18n";
 import { toast } from "../../utils/toast";
 
 export default function PersonalizationScreen() {
   const { colorScheme } = useColorScheme();
   const colors = Colors[colorScheme ?? "light"];
+  useLanguageStore((s) => s.language);
 
   const {
     enabled,
     systemInstructions,
     memories,
+    profiles,
+    activeProfileId,
     toggleEnabled,
     setSystemInstructions,
+    setActiveProfile,
     addMemory,
     removeMemory,
   } = usePersonalizationStore();
@@ -29,34 +39,66 @@ export default function PersonalizationScreen() {
   const [instructionsText, setInstructionsText] = useState(systemInstructions);
   const [newMemoryText, setNewMemoryText] = useState("");
 
+  const hasUnsavedInstructions =
+    instructionsText.trim() !== systemInstructions.trim();
+
   const handleSaveInstructions = () => {
-    setSystemInstructions(instructionsText);
-    toast.success("Custom instructions saved!");
+    setSystemInstructions(instructionsText.trim());
+    toast.success(translate("personalization.instructionsSaved"));
+  };
+
+  const handleSelectProfile = (id: string, prompt: string, title: string) => {
+    setActiveProfile(id);
+    setInstructionsText(prompt);
+    toast.success(translate("personalization.presetApplied", { title }));
   };
 
   const handleAddMemory = () => {
-    if (!newMemoryText.trim()) return;
-    addMemory(newMemoryText.trim());
+    const trimmed = newMemoryText.trim();
+    if (!trimmed) return;
+    addMemory(trimmed);
     setNewMemoryText("");
-    toast.success("Memory added!");
+    toast.success(translate("personalization.memoryAdded"));
   };
 
   return (
     <View className="flex-1 bg-base-100">
-      <ScrollView className="flex-1 px-4 pt-4" showsVerticalScrollIndicator={false}>
+      <ScrollContainer
+        className="flex-1 px-4 pt-2"
+        showsVerticalScrollIndicator={false}
+      >
         {/* Enable / Disable Personalization Toggle */}
-        <Card className="p-4 rounded-2xl mb-5 border border-base-300 bg-base-200">
+        <Card className="p-4 rounded-2xl mb-6 border border-base-300 bg-base-200">
           <View className="flex-row items-center justify-between">
             <View className="flex-row items-center flex-1 mr-3">
-              <View className="w-10 h-10 rounded-xl bg-primary/10 items-center justify-center mr-3">
+              <View
+                className="w-11 h-11 rounded-2xl items-center justify-center mr-3"
+                style={{ backgroundColor: `${colors.primary}1A` }}
+              >
                 <Ionicons name="sparkles" size={22} color={colors.primary} />
               </View>
               <View className="flex-1">
-                <Txt variant="md" weight="bold">
-                  AI Personalization
-                </Txt>
-                <Txt variant="sm" className="text-secondary">
-                  Inject memory & rules into AI prompts
+                <HStack align="center" spacing={8}>
+                  <Txt variant="md" weight="bold" t="personalization.title">
+                    AI Personalization
+                  </Txt>
+                  <Badge
+                    label={
+                      enabled
+                        ? translate("common.active")
+                        : translate("common.paused")
+                    }
+                    variant={enabled ? "success" : "neutral"}
+                    soft
+                    size="sm"
+                  />
+                </HStack>
+                <Txt
+                  variant="xs"
+                  className="text-secondary mt-0.5"
+                  t="personalization.subtitle"
+                >
+                  Apply personality rules & remembered facts to every chat
                 </Txt>
               </View>
             </View>
@@ -64,104 +106,240 @@ export default function PersonalizationScreen() {
           </View>
         </Card>
 
+        {/* Personality Presets */}
+        <View className="mb-6">
+          <View className="flex-row items-center justify-between mb-2 px-1">
+            <Txt
+              variant="xs"
+              weight="semibold"
+              className="text-secondary uppercase"
+              t="personalization.presetsSection"
+            >
+              Personality Presets
+            </Txt>
+            <Txt
+              variant="xs"
+              className="text-secondary"
+              t="personalization.tapToApply"
+            >
+              Tap to apply
+            </Txt>
+          </View>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ gap: 8, paddingVertical: 2 }}
+          >
+            {profiles.map((profile) => {
+              const isSelected = activeProfileId === profile.id;
+              const localized = getLocalizedPersonality(profile);
+              return (
+                <TouchableOpacity
+                  key={profile.id}
+                  onPress={() =>
+                    handleSelectProfile(
+                      profile.id,
+                      localized.prompt,
+                      localized.title,
+                    )
+                  }
+                  className={`flex-row items-center px-3.5 py-2.5 rounded-2xl border ${
+                    isSelected
+                      ? "bg-primary/15 border-primary"
+                      : "bg-base-200 border-base-300"
+                  }`}
+                >
+                  <Ionicons
+                    name={
+                      (profile.icon as keyof typeof Ionicons.glyphMap) ||
+                      "sparkles-outline"
+                    }
+                    size={16}
+                    color={isSelected ? colors.primary : colors.baseContent}
+                    style={{ marginRight: 6 }}
+                  />
+                  <Txt
+                    variant="sm"
+                    weight="semibold"
+                    style={{
+                      color: isSelected ? colors.primary : colors.baseContent,
+                    }}
+                  >
+                    {localized.title}
+                  </Txt>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        </View>
+
         {/* Section 1: Custom Instructions */}
         <View className="mb-6">
           <View className="flex-row items-center justify-between mb-2 px-1">
-            <Txt variant="sm" weight="semibold" className="text-secondary uppercase">
+            <Txt
+              variant="xs"
+              weight="semibold"
+              className="text-secondary uppercase"
+              t="personalization.instructionsSection"
+            >
               Custom AI Instructions
             </Txt>
+            {hasUnsavedInstructions && (
+              <Badge
+                label={translate("personalization.unsaved")}
+                variant="warning"
+                soft
+                size="sm"
+              />
+            )}
           </View>
 
           <Card className="p-4 rounded-2xl border border-base-300 bg-base-200">
-            <Txt variant="sm" className="text-secondary mb-3">
-              What would you like ShivAi to know about you to provide better responses?
+            <Txt
+              variant="sm"
+              className="text-secondary mb-3"
+              t="personalization.instructionsHint"
+            >
+              Describe your preferred tone, response length, or coding language.
             </Txt>
-            <TextInput
-              placeholder="e.g. I am a software developer. Always provide concise explanations with code snippets in TypeScript..."
-              placeholderTextColor={colors.secondary}
+            <TextArea
+              placeholder={translate("personalization.instructionsPlaceholder")}
               value={instructionsText}
               onChangeText={setInstructionsText}
-              multiline
-              numberOfLines={4}
-              textAlignVertical="top"
-              className="bg-base-100 text-base-content p-3.5 rounded-xl border border-base-300 min-h-[100px] text-base mb-3"
+              containerStyle={{ backgroundColor: colors.base100, height: 120 }}
             />
-            <Button
-              label="Save Instructions"
-              variant="primary"
-              onPress={handleSaveInstructions}
-            />
+            <HStack justify="space-between" align="center">
+              <Txt
+                variant="xs"
+                className="text-secondary"
+                t="personalization.charCount"
+                params={{ count: instructionsText.trim().length }}
+              >
+                {instructionsText.trim().length} characters
+              </Txt>
+              <Button
+                label={translate("personalization.saveInstructions")}
+                variant="primary"
+                size="sm"
+                leftIcon="checkmark-outline"
+                disabled={!hasUnsavedInstructions}
+                onPress={handleSaveInstructions}
+              />
+            </HStack>
           </Card>
         </View>
 
         {/* Section 2: AI Memory / Facts */}
-        <View className="mb-8">
+        <View className="mb-10 pb-28">
           <View className="flex-row items-center justify-between mb-2 px-1">
-            <Txt variant="sm" weight="semibold" className="text-secondary uppercase">
+            <Txt
+              variant="xs"
+              weight="semibold"
+              className="text-secondary uppercase"
+              t="personalization.memoriesSection"
+              params={{ count: memories.length }}
+            >
               Remembered Facts ({memories.length})
             </Txt>
-            <Badge label="100% Local Storage" variant="info" soft size="sm" />
+            <Badge
+              label={translate("personalization.localOnly")}
+              variant="info"
+              soft
+              size="sm"
+            />
           </View>
 
           <Card className="p-4 rounded-2xl border border-base-300 bg-base-200">
             {/* Add Memory Input */}
-            <View className="flex-row items-center space-x-2 mb-4">
-              <TextInput
-                placeholder="Add a fact (e.g. I work with React Native)..."
-                placeholderTextColor={colors.secondary}
-                value={newMemoryText}
-                onChangeText={setNewMemoryText}
-                className="flex-1 bg-base-100 text-base-content px-3.5 py-2.5 rounded-xl border border-base-300 text-base mr-2"
-              />
+            <View className="flex-row items-center gap-2.5 mb-4">
+              <View className="flex-1">
+                <Input
+                  placeholder={translate("personalization.addFactPlaceholder")}
+                  value={newMemoryText}
+                  onChangeText={setNewMemoryText}
+                  onSubmitEditing={handleAddMemory}
+                  returnKeyType="done"
+                  leftIcon="bulb-outline"
+                  className=""
+                />
+              </View>
               <IconButton
                 icon="add"
                 variant="primary"
                 onPress={handleAddMemory}
+                size="sm"
               />
             </View>
 
             {/* List of Memories */}
             {memories.length === 0 ? (
-              <View className="p-4 items-center justify-center border border-dashed border-base-300 rounded-xl">
-                <Ionicons name="journal-outline" size={28} color={colors.secondary} />
-                <Txt variant="sm" className="text-secondary mt-2 text-center">
-                  No saved memories yet. Add facts above for ShivAi to remember.
+              <View className="p-5 items-center justify-center border border-dashed border-base-300 rounded-2xl bg-base-100/50">
+                <Ionicons
+                  name="journal-outline"
+                  size={28}
+                  color={colors.secondary}
+                />
+                <Txt
+                  variant="sm"
+                  weight="semibold"
+                  className="mt-2"
+                  t="personalization.emptyMemoriesTitle"
+                >
+                  No saved memories yet
+                </Txt>
+                <Txt
+                  variant="xs"
+                  className="text-secondary mt-1 text-center"
+                  t="personalization.emptyMemoriesDesc"
+                >
+                  Add facts above so your assistant keeps context across chats.
                 </Txt>
               </View>
             ) : (
-              <View className="space-y-2">
+              <View className="gap-2">
                 {memories.map((item) => (
                   <View
                     key={item.id}
-                    className="flex-row items-center justify-between bg-base-100 p-3 rounded-xl border border-base-300 my-1"
+                    className="flex-row items-center justify-between bg-base-100 p-3 rounded-xl border border-base-300"
                   >
                     <View className="flex-row items-center flex-1 mr-2">
-                      <Ionicons
-                        name="bookmark-outline"
-                        size={18}
-                        color={colors.primary}
-                        className="mr-2.5"
-                      />
-                      <Txt variant="base" weight="medium" className="flex-1">
+                      <View
+                        className="w-8 h-8 rounded-lg items-center justify-center mr-2.5"
+                        style={{ backgroundColor: `${colors.primary}15` }}
+                      >
+                        <Ionicons
+                          name="bookmark-outline"
+                          size={16}
+                          color={colors.primary}
+                        />
+                      </View>
+                      <Txt
+                        variant="sm"
+                        weight="medium"
+                        className="flex-1 leading-5"
+                      >
                         {item.text}
                       </Txt>
                     </View>
-                    <TouchableOpacity
+                    <IconButton
+                      icon="trash-outline"
+                      variant="ghost"
+                      size="sm"
+                      color={colors.error}
                       onPress={() => {
                         removeMemory(item.id);
-                        toast.success("Fact removed");
+                        toast.success(
+                          translate("personalization.memoryRemoved"),
+                        );
                       }}
-                      className="p-1"
-                    >
-                      <Ionicons name="trash-outline" size={18} color="#ef4444" />
-                    </TouchableOpacity>
+                    />
                   </View>
                 ))}
               </View>
             )}
           </Card>
         </View>
-      </ScrollView>
+      </ScrollContainer>
     </View>
   );
 }

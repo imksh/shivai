@@ -1,8 +1,16 @@
-import React from "react";
-import { View, Text, TouchableOpacity, Platform } from "react-native";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  View,
+  Text,
+  TouchableOpacity,
+  Platform,
+  ScrollView,
+} from "react-native";
+import hljs from "highlight.js/lib/common";
 import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
-import { toast } from "../../utils/toast";
+import { translate } from "../../i18n";
+import { useLanguageStore } from "../../store/useLanguageStore";
 
 // highlight.js token colors for dark/light themes (Atom One inspired)
 const DARK_COLORS: Record<string, string> = {
@@ -99,19 +107,25 @@ function parseHljsHtml(html: string): Token[] {
   const tokens: Token[] = [];
   let currentStr = "";
   let i = 0;
-  
+
   const stack: string[] = []; // stores class names
 
   while (i < html.length) {
     if (html.startsWith('<span class="', i)) {
       if (currentStr) {
-        tokens.push({ type: "span", className: stack[stack.length - 1], content: decodeHtmlEntities(currentStr) });
+        tokens.push({
+          type: "span",
+          className: stack[stack.length - 1],
+          content: decodeHtmlEntities(currentStr),
+        });
         currentStr = "";
       }
       const endQuote = html.indexOf('">', i + 13);
       if (endQuote !== -1) {
-        const cls = html.substring(i + 13, endQuote).split(" ")[0];
-        stack.push(cls);
+        const classes = html.substring(i + 13, endQuote).split(/\s+/);
+        const matchedClass =
+          classes.find((c) => c in DARK_COLORS) || classes[0];
+        stack.push(matchedClass);
         i = endQuote + 2;
       } else {
         currentStr += html[i];
@@ -119,7 +133,11 @@ function parseHljsHtml(html: string): Token[] {
       }
     } else if (html.startsWith("</span>", i)) {
       if (currentStr) {
-        tokens.push({ type: "span", className: stack[stack.length - 1], content: decodeHtmlEntities(currentStr) });
+        tokens.push({
+          type: "span",
+          className: stack[stack.length - 1],
+          content: decodeHtmlEntities(currentStr),
+        });
         currentStr = "";
       }
       stack.pop();
@@ -130,9 +148,13 @@ function parseHljsHtml(html: string): Token[] {
     }
   }
   if (currentStr) {
-    tokens.push({ type: "span", className: stack[stack.length - 1], content: decodeHtmlEntities(currentStr) });
+    tokens.push({
+      type: "span",
+      className: stack[stack.length - 1],
+      content: decodeHtmlEntities(currentStr),
+    });
   }
-  return tokens.filter(t => t.content.length > 0);
+  return tokens.filter((t) => t.content.length > 0);
 }
 
 function decodeHtmlEntities(str: string): string {
@@ -141,38 +163,54 @@ function decodeHtmlEntities(str: string): string {
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'");
+    .replace(/&#39;|&#x27;/gi, "'");
 }
 
 interface CodeBlockProps {
   code: string;
   language: string;
   isDark: boolean;
+  selectable?: boolean;
 }
 
-export default function CodeBlock({ code, language, isDark }: CodeBlockProps) {
+export default function CodeBlock({
+  code,
+  language,
+  isDark,
+  selectable = true,
+}: CodeBlockProps) {
+  useLanguageStore((s) => s.language);
   const palette = isDark ? DARK_COLORS : LIGHT_COLORS;
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  let tokens: Token[] = [];
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const hljs = require("highlight.js");
-    const supported = hljs.getLanguage(language);
-    const result = supported
-      ? hljs.highlight(language, code)
-      : hljs.highlightAuto(code);
-    tokens = parseHljsHtml(result.value);
-  } catch {
-    tokens = [{ type: "text", content: code }];
-  }
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  const tokens = useMemo<Token[]>(() => {
+    try {
+      const normalizedLang = language.trim().toLowerCase();
+      const supported = normalizedLang
+        ? Boolean(hljs.getLanguage(normalizedLang))
+        : false;
+      const result = supported
+        ? hljs.highlight(code, { language: normalizedLang })
+        : hljs.highlightAuto(code);
+      return parseHljsHtml(result.value);
+    } catch {
+      return [{ type: "text", content: code }];
+    }
+  }, [code, language]);
 
   return (
     <View
       style={{
         width: "100%",
         borderRadius: 12,
-        marginTop: 10,
-        marginBottom: 10,
+        marginVertical: 2,
         overflow: "hidden",
         borderWidth: 1,
         borderColor: isDark ? "#3a3f4b" : "#d8dce4",
@@ -185,50 +223,90 @@ export default function CodeBlock({ code, language, isDark }: CodeBlockProps) {
           justifyContent: "space-between",
           alignItems: "center",
           backgroundColor: palette.header,
-          paddingHorizontal: 14,
-          paddingVertical: 9,
+          paddingHorizontal: 12,
+          paddingVertical: 8,
+          borderBottomWidth: 1,
+          borderBottomColor: isDark ? "#3a3f4b" : "#d8dce4",
         }}
       >
         <View style={{ flexDirection: "row", alignItems: "center" }}>
           <Text
             style={{
-              color: isDark ? "#7a8099" : "#888",
+              color: isDark ? "#9aa1b8" : "#64748b",
               fontSize: 11,
-              fontWeight: "600",
+              fontWeight: "700",
               textTransform: "uppercase",
               letterSpacing: 0.8,
             }}
           >
-            {language || "code"}
+            {language || translate("chat.defaultCodeLang")}
           </Text>
         </View>
 
         <TouchableOpacity
+          activeOpacity={0.75}
           onPress={() => {
-            Clipboard.setStringAsync(code);
-            toast.success("Code copied!");
+            void Clipboard.setStringAsync(code);
+            setCopied(true);
+            if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+            copyTimerRef.current = setTimeout(() => setCopied(false), 1800);
           }}
           style={{
             flexDirection: "row",
             alignItems: "center",
-            backgroundColor: isDark ? "#3a3f4b" : "#e0e4ed",
+            backgroundColor: isDark ? "#3a3f4b" : "#e2e8f0",
             paddingHorizontal: 8,
             paddingVertical: 4,
             borderRadius: 6,
           }}
         >
-          <Ionicons name="copy-outline" size={13} color={isDark ? "#aaa" : "#555"} />
-          <Text style={{ color: isDark ? "#aaa" : "#555", fontSize: 11, marginLeft: 4 }}>Copy</Text>
+          <Ionicons
+            name={copied ? "checkmark-outline" : "copy-outline"}
+            size={13}
+            color={
+              copied
+                ? isDark
+                  ? "#98c379"
+                  : "#16a34a"
+                : isDark
+                  ? "#cbd5e1"
+                  : "#475569"
+            }
+          />
+          <Text
+            style={{
+              color: copied
+                ? isDark
+                  ? "#98c379"
+                  : "#16a34a"
+                : isDark
+                  ? "#cbd5e1"
+                  : "#475569",
+              fontSize: 11,
+              fontWeight: "600",
+              marginLeft: 4,
+            }}
+          >
+            {copied
+              ? translate("chat.copiedBadge")
+              : translate("chat.codeCopy")}
+          </Text>
         </TouchableOpacity>
       </View>
 
       {/* Code content */}
-      <View style={{ backgroundColor: palette.background, padding: 14 }}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator
+        style={{ backgroundColor: palette.background, flexGrow: 0 }}
+        contentContainerStyle={{ padding: 12 }}
+      >
         <Text
+          selectable={selectable}
           style={{
             fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace",
-            fontSize: 13.5,
-            lineHeight: 21,
+            fontSize: 13,
+            lineHeight: 20,
           }}
         >
           {tokens.map((token, i) => (
@@ -246,7 +324,7 @@ export default function CodeBlock({ code, language, isDark }: CodeBlockProps) {
             </Text>
           ))}
         </Text>
-      </View>
+      </ScrollView>
     </View>
   );
 }

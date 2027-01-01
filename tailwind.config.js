@@ -60,10 +60,22 @@ module.exports = {
           DEFAULT: "rgb(var(--color-neutral) / <alpha-value>)",
           content: "rgb(var(--color-neutral-content) / <alpha-value>)",
         },
-        info: "rgb(var(--color-info) / <alpha-value>)",
-        success: "rgb(var(--color-success) / <alpha-value>)",
-        warning: "rgb(var(--color-warning) / <alpha-value>)",
-        error: "rgb(var(--color-error) / <alpha-value>)",
+        info: {
+          DEFAULT: "rgb(var(--color-info) / <alpha-value>)",
+          content: "rgb(var(--color-info-content) / <alpha-value>)",
+        },
+        success: {
+          DEFAULT: "rgb(var(--color-success) / <alpha-value>)",
+          content: "rgb(var(--color-success-content) / <alpha-value>)",
+        },
+        warning: {
+          DEFAULT: "rgb(var(--color-warning) / <alpha-value>)",
+          content: "rgb(var(--color-warning-content) / <alpha-value>)",
+        },
+        error: {
+          DEFAULT: "rgb(var(--color-error) / <alpha-value>)",
+          content: "rgb(var(--color-error-content) / <alpha-value>)",
+        },
       },
     },
   },

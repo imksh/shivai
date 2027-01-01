@@ -9,7 +9,7 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "icon": "./assets/images/logo/ai.png",
-      "bundleIdentifier": "com.imksh.shivai"
+      "bundleIdentifier": "io.github.imksh.shivai"
     },
     "android": {
       "adaptiveIcon": {
@@ -19,12 +19,14 @@
         "monochromeImage": "./assets/images/logo/ai.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.imksh.shivai",
+      "package": "io.github.imksh.shivai",
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.RECORD_AUDIO",
         "android.permission.READ_EXTERNAL_STORAGE",
-        "android.permission.WRITE_EXTERNAL_STORAGE"
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.USE_FINGERPRINT"
       ]
     },
     "web": {
@@ -62,7 +64,13 @@
           ]
         }
       ],
-      "expo-speech-recognition"
+      "expo-speech-recognition",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Allow ShivAi to use Face ID to unlock the app."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

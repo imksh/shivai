@@ -1,9 +1,11 @@
 import { GestureHandlerRootView } from "react-native-gesture-handler";
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { Stack, useRouter, useSegments } from "expo-router";
+import i18n from "../i18n";
+import { useLanguageStore } from "../store/useLanguageStore";
 import Toast from "react-native-toast-message";
-import { useColorScheme } from "nativewind";
-import { Colors } from "../constants/Colors";
+import { useColorScheme, vars } from "nativewind";
+import { Colors, getThemeCssVarMap } from "../constants/Colors";
 import "./global.css";
 
 import { PaperProvider } from "react-native-paper";
@@ -13,6 +15,7 @@ import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import BiometricLock from "../components/common/BiometricLock";
 
 SplashScreen.preventAutoHideAsync();
 
@@ -26,8 +29,14 @@ export default function RootLayout() {
   });
 
   const { colorScheme, setColorScheme } = useColorScheme();
-  const colors = Colors[colorScheme ?? "light"];
-  
+  const activeScheme = colorScheme === "dark" ? "dark" : "light";
+  const colors = Colors[activeScheme];
+  const themeVars = useMemo(
+    () => vars(getThemeCssVarMap(activeScheme)),
+    [activeScheme],
+  );
+  const language = useLanguageStore((s) => s.language);
+
   const segments = useSegments();
   const router = useRouter();
 
@@ -47,6 +56,10 @@ export default function RootLayout() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    void i18n.changeLanguage(language);
+  }, [language]);
+
   // Route to (drawer) on app load
   useEffect(() => {
     if ((segments as string[]).length === 0) {
@@ -60,18 +73,26 @@ export default function RootLayout() {
   }
 
   return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
+    <GestureHandlerRootView
+      style={[{ flex: 1, backgroundColor: colors.base100 }, themeVars]}
+    >
       <SafeAreaProvider>
         <PaperProvider>
           <StatusBar style={colorScheme === "dark" ? "light" : "dark"} />
-          <Stack
-            screenOptions={{
-              headerShown: false,
-              contentStyle: { backgroundColor: colors.base100 },
-            }}
-          >
-            <Stack.Screen name="(drawer)" options={{ headerShown: false }} />
-          </Stack>
+          <BiometricLock>
+            <Stack
+              screenOptions={{
+                headerShown: false,
+                contentStyle: { backgroundColor: colors.base100 },
+              }}
+            >
+              <Stack.Screen name="(drawer)" options={{ headerShown: false }} />
+              <Stack.Screen
+                name="doc-viewer"
+                options={{ headerShown: false }}
+              />
+            </Stack>
+          </BiometricLock>
           <Toast />
         </PaperProvider>
       </SafeAreaProvider>

@@ -1,9 +1,10 @@
 import React from "react";
 import { View } from "react-native";
 import * as ImagePicker from "expo-image-picker";
-import { Txt } from "@/components/common/Typography";
-import BottomModal from "@/components/ui/BottomModal";
+import Drawer from "@/components/ui/Drawer";
 import Button from "@/components/ui/buttons/Button";
+import { translate } from "@/i18n";
+import { useLanguageStore } from "@/store/useLanguageStore";
 
 export type ImagePickerSource = "camera" | "gallery" | "both";
 
@@ -31,11 +32,14 @@ export default function ImagePickerModal({
   onImageSelected,
   onImagesSelected,
   source = "both",
-  title = "Select Image Source",
-  subtitle = "Choose where to pick your image from",
+  title,
+  subtitle,
   allowsEditing = false,
   allowsMultipleSelection = false,
 }: ImagePickerModalProps) {
+  useLanguageStore((s) => s.language);
+  const resolvedTitle = title ?? translate("imagePicker.defaultTitle");
+  const resolvedSubtitle = subtitle ?? translate("imagePicker.defaultSubtitle");
 
   const launchPicker = async (type: "gallery" | "camera") => {
     onClose();
@@ -68,8 +72,13 @@ export default function ImagePickerModal({
           });
         }
 
-        if (result && !result.canceled && result.assets && result.assets.length > 0) {
-          const mappedAssets = result.assets.map(asset => {
+        if (
+          result &&
+          !result.canceled &&
+          result.assets &&
+          result.assets.length > 0
+        ) {
+          const mappedAssets = result.assets.map((asset) => {
             const filename = asset.uri.split("/").pop() || "image.jpg";
             const match = /\.(\w+)$/.exec(filename);
             const mimeType = match ? `image/${match[1]}` : "image/jpeg";
@@ -93,37 +102,42 @@ export default function ImagePickerModal({
   };
 
   return (
-    <BottomModal isOpen={isOpen} onClose={onClose}>
-      <View className="p-6">
-        <Txt variant="lg" className="font-bold mb-1 text-center">
-          {title}
-        </Txt>
-        {subtitle ? (
-          <Txt className="text-base-content/60 text-center mb-6 text-sm">
-            {subtitle}
-          </Txt>
-        ) : null}
+    <Drawer
+      isOpen={isOpen}
+      onClose={onClose}
+      heightPercent={0.38}
+      title={resolvedTitle}
+      subtitle={resolvedSubtitle}
+      paddingHorizontal="px-5"
+      scrollContainer={false}
+      footer={
+        <Button
+          label={translate("common.cancel")}
+          variant="ghost"
+          isFullWidth
+          onPress={onClose}
+        />
+      }
+    >
+      <View className="gap-3 pt-2">
+        {(source === "both" || source === "gallery") && (
+          <Button
+            label={translate("imagePicker.gallery")}
+            leftIcon="images-outline"
+            variant="primary"
+            onPress={() => launchPicker("gallery")}
+          />
+        )}
 
-        <View className="gap-3">
-          {(source === "both" || source === "gallery") && (
-            <Button
-              label="Choose from Gallery"
-              leftIcon="images-outline"
-              variant="primary"
-              onPress={() => launchPicker("gallery")}
-            />
-          )}
-
-          {(source === "both" || source === "camera") && (
-            <Button
-              label="Take Photo with Camera"
-              leftIcon="camera-outline"
-              variant={source === "camera" ? "primary" : "outline"}
-              onPress={() => launchPicker("camera")}
-            />
-          )}
-        </View>
+        {(source === "both" || source === "camera") && (
+          <Button
+            label={translate("imagePicker.camera")}
+            leftIcon="camera-outline"
+            variant={source === "camera" ? "primary" : "outline"}
+            onPress={() => launchPicker("camera")}
+          />
+        )}
       </View>
-    </BottomModal>
+    </Drawer>
   );
 }

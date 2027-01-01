@@ -1,23 +1,21 @@
-import React, { memo, useState } from "react";
-import {
-  View,
-  Text,
-  TouchableOpacity,
-  Pressable,
-  Platform,
-  Image,
-} from "react-native";
+import React, { memo, useEffect, useRef, useState } from "react";
+import { Image, Text, TouchableOpacity, View } from "react-native";
 import { useColorScheme } from "nativewind";
-import { Colors } from "../../constants/Colors";
-import { HStack } from "../ui/layout/Stack";
 import * as Speech from "expo-speech";
 import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
-import { toast } from "../../utils/toast";
-import Markdown from "react-native-markdown-display";
+import { router } from "expo-router";
 import LottieView from "lottie-react-native";
 import TypingAnimation from "@/assets/animations/typing.json";
-import CodeBlock from "./CodeBlock";
+
+import { Colors } from "../../constants/Colors";
+import { useClearableSelectable } from "../../utils/textSelection";
+import { translate } from "../../i18n";
+import { useLanguageStore } from "../../store/useLanguageStore";
+import { useGoogleSearchStore } from "../../store/useGoogleSearchStore";
+import { FontFamily, Txt } from "../common/Typography";
+import ImageViewer from "../ui/data-display/ImageViewer";
+import { AiMarkdownRenderer } from "./AiMarkdownRenderer";
 
 interface MessageBubbleProps {
   role: "user" | "assistant" | "system";
@@ -26,6 +24,7 @@ interface MessageBubbleProps {
     type: string;
     path: string;
     name: string;
+    extractedText?: string;
   };
 }
 
@@ -35,8 +34,27 @@ function MessageBubble({ role, content, attachedMedia }: MessageBubbleProps) {
   const isUser = role === "user";
 
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [isCopied, setIsCopied] = useState(false);
+  const [isImageViewerVisible, setImageViewerVisible] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const language = useLanguageStore((s) => s.language);
+  const isSelectable = useClearableSelectable();
 
-  if (role === "system") return null; // We usually don't display system prompts
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  if (role === "system") return null;
+
+  const isImageAttachment = Boolean(
+    attachedMedia &&
+    (attachedMedia.type?.toLowerCase().startsWith("image") ||
+      /\.(png|jpe?g|webp|gif|bmp|heic|heif)$/i.test(
+        attachedMedia.name || attachedMedia.path,
+      )),
+  );
 
   const handleSpeak = () => {
     if (isSpeaking) {
@@ -45,6 +63,7 @@ function MessageBubble({ role, content, attachedMedia }: MessageBubbleProps) {
     } else {
       Speech.speak(content, {
         rate: 1.0,
+        language: language === "hi" ? "hi-IN" : "en-US",
         onStart: () => setIsSpeaking(true),
         onDone: () => setIsSpeaking(false),
         onStopped: () => setIsSpeaking(false),
@@ -55,216 +74,300 @@ function MessageBubble({ role, content, attachedMedia }: MessageBubbleProps) {
 
   const handleCopy = async () => {
     await Clipboard.setStringAsync(content);
-    toast.success("Copied to clipboard");
+    setIsCopied(true);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => setIsCopied(false), 1800);
   };
+
+  const handleGoogleSearch = () => {
+    const cleaned = content
+      .replace(/```[\s\S]*?```/g, " ")
+      .replace(/[#>*_`[\]()]/g, " ")
+      .split(/\n+/)
+      .map((line) => line.trim())
+      .find(Boolean);
+    const query = cleaned ? cleaned.slice(0, 75).trim() : "";
+    useGoogleSearchStore.getState().openSearch({
+      initialQuery: query,
+      autoSearchInitialQuery: Boolean(query),
+    });
+  };
+
+  const renderStandaloneAttachment = () => {
+    if (!attachedMedia) return null;
+
+    if (isImageAttachment) {
+      return (
+        <TouchableOpacity
+          activeOpacity={0.88}
+          onPress={() => setImageViewerVisible(true)}
+          style={{
+            borderRadius: 18,
+            overflow: "hidden",
+            borderWidth: 1,
+            borderColor: colors.base300,
+            backgroundColor: colors.base200,
+            shadowColor: "#000",
+            shadowOpacity: 0.08,
+            shadowRadius: 8,
+            shadowOffset: { width: 0, height: 2 },
+            elevation: 2,
+          }}
+        >
+          <Image
+            source={{ uri: attachedMedia.path }}
+            style={{
+              width: 220,
+              height: 175,
+              backgroundColor: colors.base300,
+            }}
+            resizeMode="cover"
+          />
+          <View
+            style={{
+              position: "absolute",
+              right: 8,
+              bottom: 8,
+              width: 28,
+              height: 28,
+              borderRadius: 14,
+              backgroundColor: "rgba(0,0,0,0.52)",
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Ionicons name="expand-outline" size={14} color="#FFFFFF" />
+          </View>
+        </TouchableOpacity>
+      );
+    }
+
+    return (
+      <TouchableOpacity
+        activeOpacity={0.82}
+        onPress={() =>
+          router.push({
+            pathname: "/doc-viewer",
+            params: {
+              url: attachedMedia.path,
+              name: attachedMedia.name,
+              mimeType: attachedMedia.type,
+              ...(attachedMedia.extractedText
+                ? { content: attachedMedia.extractedText.slice(0, 8000) }
+                : {}),
+            },
+          })
+        }
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          paddingHorizontal: 12,
+          paddingVertical: 10,
+          borderRadius: 16,
+          backgroundColor: colors.base200,
+          borderWidth: 1,
+          borderColor: colors.base300,
+          maxWidth: 270,
+        }}
+      >
+        <View
+          style={{
+            width: 36,
+            height: 36,
+            borderRadius: 10,
+            alignItems: "center",
+            justifyContent: "center",
+            marginRight: 10,
+            backgroundColor: `${colors.primary}18`,
+          }}
+        >
+          <Ionicons
+            name="document-text-outline"
+            size={18}
+            color={colors.primary}
+          />
+        </View>
+        <View style={{ flexShrink: 1, minWidth: 100, marginRight: 8 }}>
+          <Txt
+            variant="xs"
+            weight="semibold"
+            numberOfLines={1}
+            style={{ color: colors.baseContent, fontSize: 13 }}
+          >
+            {attachedMedia.name || translate("viewer.documentLabel")}
+          </Txt>
+          <Txt variant="xs" style={{ fontSize: 11, color: colors.secondary }}>
+            {translate("viewer.tapToView")}
+          </Txt>
+        </View>
+        <Ionicons name="open-outline" size={16} color={colors.secondary} />
+      </TouchableOpacity>
+    );
+  };
+
+  const hasText = content.trim().length > 0;
+  const isTyping = !isUser && content === "";
 
   return (
     <View
       style={{
-        marginBottom: 16,
+        marginBottom: 18,
         width: "100%",
         alignItems: isUser ? "flex-end" : "flex-start",
       }}
     >
-      <HStack
-        align="flex-end"
-        spacing={8}
-        style={{
-          flexDirection: isUser ? "row-reverse" : "row",
-          maxWidth: "90%",
-        }}
-      >
-        <Pressable
-          onLongPress={handleCopy}
+      {isUser ? (
+        <View
           style={{
-            flexDirection: "column",
-            alignItems: isUser ? "flex-end" : "flex-start",
+            maxWidth: "86%",
+            alignItems: "flex-end",
+            gap: 6,
           }}
         >
-          <View
-            style={{
-              backgroundColor: isUser ? colors.primary : colors.base200,
-              paddingHorizontal: 16,
-              paddingVertical: 12,
-              borderRadius: 20,
-              borderBottomRightRadius: isUser ? 4 : 20,
-              borderBottomLeftRadius: isUser ? 20 : 4,
-              overflow: "hidden",
-            }}
-          >
-            {attachedMedia && attachedMedia.type?.startsWith("image") && (
-              <Image
-                source={{ uri: attachedMedia.path }}
-                style={{
-                  width: 150,
-                  height: 150,
-                  borderRadius: 12,
-                  marginBottom: content ? 8 : 0,
-                  backgroundColor: colors.base300,
-                }}
-                resizeMode="cover"
-              />
-            )}
-            {isUser ? (
+          {renderStandaloneAttachment()}
+
+          {hasText && (
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onLongPress={() => void handleCopy()}
+              style={{
+                backgroundColor: colors.primary,
+                paddingHorizontal: 16,
+                paddingVertical: 11,
+                borderRadius: 20,
+                borderBottomRightRadius: 6,
+              }}
+            >
               <Text
                 style={{
-                  color: "white",
-                  fontSize: 16,
-                  lineHeight: 24,
+                  color: colors.primaryContent,
+                  fontFamily: FontFamily.regular,
+                  fontSize: 15.5,
+                  lineHeight: 22,
+                  includeFontPadding: false,
                 }}
               >
                 {content}
               </Text>
-            ) : content === "" ? (
-              <LottieView
-                source={TypingAnimation}
-                autoPlay
-                loop
-                style={{ width: 40, height: 24 }}
-              />
-            ) : (
-              <Markdown
+            </TouchableOpacity>
+          )}
+        </View>
+      ) : isTyping ? (
+        <View
+          style={{
+            alignSelf: "flex-start",
+            backgroundColor: colors.base200,
+            borderWidth: 1,
+            borderColor: colors.base300,
+            paddingHorizontal: 14,
+            paddingVertical: 10,
+            borderRadius: 20,
+            borderBottomLeftRadius: 6,
+          }}
+        >
+          <LottieView
+            source={TypingAnimation}
+            autoPlay
+            loop
+            style={{ width: 42, height: 22 }}
+          />
+        </View>
+      ) : (
+        <View style={{ width: "100%", gap: 6 }}>
+          {renderStandaloneAttachment()}
+
+          <View
+            style={{
+              width: "100%",
+              backgroundColor: colors.base200,
+              borderWidth: 1,
+              borderColor: colors.base300,
+              paddingHorizontal: 16,
+              paddingVertical: 14,
+              borderRadius: 20,
+              borderBottomLeftRadius: 6,
+            }}
+          >
+            <AiMarkdownRenderer content={content} selectable={isSelectable} />
+          </View>
+
+          {content.length > 0 && (
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 4,
+                paddingLeft: 4,
+              }}
+            >
+              <TouchableOpacity
+                activeOpacity={0.7}
+                onPress={handleSpeak}
                 style={{
-                  body: {
-                    color: colors.baseContent,
-                    fontSize: 15.5,
-                    lineHeight: 25,
-                  },
-                  paragraph: { marginBottom: 6, marginTop: 0 },
-                  heading1: {
-                    color: colors.baseContent,
-                    fontSize: 20,
-                    fontWeight: "700",
-                    marginTop: 12,
-                    marginBottom: 6,
-                    lineHeight: 28,
-                  },
-                  heading2: {
-                    color: colors.baseContent,
-                    fontSize: 17,
-                    fontWeight: "700",
-                    marginTop: 10,
-                    marginBottom: 5,
-                    lineHeight: 24,
-                  },
-                  heading3: {
-                    color: colors.baseContent,
-                    fontSize: 15.5,
-                    fontWeight: "600",
-                    marginTop: 8,
-                    marginBottom: 4,
-                  },
-                  strong: { fontWeight: "700", color: colors.baseContent },
-                  em: { fontStyle: "italic", color: colors.secondary },
-                  bullet_list: { marginBottom: 6, marginTop: 4 },
-                  ordered_list: { marginBottom: 6, marginTop: 4 },
-                  list_item: { marginBottom: 4 },
-                  bullet_list_icon: {
-                    color: colors.primary,
-                    marginRight: 6,
-                    fontSize: 15,
-                  },
-                  ordered_list_icon: {
-                    color: colors.primary,
-                    marginRight: 6,
-                    fontSize: 15,
-                  },
-                  code_inline: {
-                    backgroundColor: colors.base300,
-                    paddingHorizontal: 6,
-                    paddingVertical: 2,
-                    borderRadius: 5,
-                    color: colors.primary,
-                    fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace",
-                    fontSize: 13.5,
-                  },
-                  fence: {
-                    backgroundColor: colors.base300,
-                    padding: 10,
-                    borderRadius: 10,
-                    color: colors.baseContent,
-                    marginTop: 8,
-                    marginBottom: 8,
-                  },
-                  blockquote: {
-                    backgroundColor: colors.base300,
-                    borderLeftColor: colors.primary,
-                    borderLeftWidth: 3,
-                    paddingHorizontal: 12,
-                    paddingVertical: 6,
-                    borderRadius: 4,
-                    marginVertical: 6,
-                  },
-                  hr: {
-                    backgroundColor: colors.base300,
-                    height: 1,
-                    marginVertical: 10,
-                  },
-                  table: {
-                    borderWidth: 1,
-                    borderColor: colors.base300,
-                    borderRadius: 6,
-                    marginVertical: 8,
-                  },
-                  th: {
-                    backgroundColor: colors.base200,
-                    padding: 8,
-                    fontWeight: "700",
-                  },
-                  td: {
-                    padding: 8,
-                    borderTopWidth: 1,
-                    borderColor: colors.base300,
-                  },
-                  link: {
-                    color: colors.primary,
-                    textDecorationLine: "underline",
-                  },
-                }}
-                rules={{
-                  fence: (node, children, parent, styles) => {
-                    const code = node.content?.trimEnd() || "";
-                    const lang = (node.info || "text").toLowerCase().trim();
-                    return (
-                      <CodeBlock
-                        key={node.key}
-                        code={code}
-                        language={lang}
-                        isDark={colorScheme === "dark"}
-                      />
-                    );
-                  },
+                  flexDirection: "row",
+                  alignItems: "center",
+                  paddingHorizontal: 8,
+                  paddingVertical: 4,
+                  borderRadius: 8,
                 }}
               >
-                {content}
-              </Markdown>
-            )}
-          </View>
-          {!isUser && content.length > 0 && (
-            <View style={{ flexDirection: "row", marginTop: 6, marginLeft: 4 }}>
-              <TouchableOpacity onPress={handleSpeak} style={{ padding: 4 }}>
                 <Ionicons
                   name={
                     isSpeaking ? "stop-circle-outline" : "volume-medium-outline"
                   }
-                  size={18}
+                  size={17}
                   color={isSpeaking ? colors.primary : colors.secondary}
                 />
               </TouchableOpacity>
               <TouchableOpacity
-                onPress={handleCopy}
-                style={{ padding: 4, marginLeft: 8 }}
+                activeOpacity={0.7}
+                onPress={() => void handleCopy()}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  paddingHorizontal: 8,
+                  paddingVertical: 4,
+                  borderRadius: 8,
+                  gap: 4,
+                }}
               >
                 <Ionicons
-                  name="copy-outline"
-                  size={18}
+                  name={isCopied ? "checkmark-outline" : "copy-outline"}
+                  size={17}
+                  color={isCopied ? colors.primary : colors.secondary}
+                />
+              </TouchableOpacity>
+              <TouchableOpacity
+                activeOpacity={0.7}
+                onPress={handleGoogleSearch}
+                accessibilityLabel={translate("googleSearch.searchLabel")}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  paddingHorizontal: 8,
+                  paddingVertical: 4,
+                  borderRadius: 8,
+                }}
+              >
+                <Ionicons
+                  name="logo-google"
+                  size={15}
                   color={colors.secondary}
                 />
               </TouchableOpacity>
             </View>
           )}
-        </Pressable>
-      </HStack>
+        </View>
+      )}
+
+      {attachedMedia && isImageAttachment ? (
+        <ImageViewer
+          images={[{ uri: attachedMedia.path }]}
+          imageIndex={0}
+          visible={isImageViewerVisible}
+          onRequestClose={() => setImageViewerVisible(false)}
+        />
+      ) : null}
     </View>
   );
 }
@@ -273,7 +376,7 @@ function MessageBubble({ role, content, attachedMedia }: MessageBubbleProps) {
  * Memoized wrapper so that already-completed messages do not re-render
  * while a new token is streaming into the last assistant message.
  *
- * Only re-renders if role or content actually changed.
+ * Only re-renders if role, content, or attachment actually changed.
  */
 function propsAreEqual(
   prev: MessageBubbleProps,

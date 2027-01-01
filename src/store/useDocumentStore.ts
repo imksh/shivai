@@ -1,4 +1,4 @@
-import { create } from 'zustand';
+import { create } from "zustand";
 
 export interface Document {
   id: string;
@@ -18,7 +18,9 @@ interface DocumentState {
 
 export const useDocumentStore = create<DocumentState>((set) => ({
   documents: [],
-  addDocument: (doc) => set((state) => ({ documents: [...state.documents, doc] })),
-  removeDocument: (id) => set((state) => ({ documents: state.documents.filter(d => d.id !== id) })),
+  addDocument: (doc) =>
+    set((state) => ({ documents: [...state.documents, doc] })),
+  removeDocument: (id) =>
+    set((state) => ({ documents: state.documents.filter((d) => d.id !== id) })),
   clearAllDocuments: () => set({ documents: [] }),
 }));
