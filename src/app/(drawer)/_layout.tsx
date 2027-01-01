@@ -12,7 +12,7 @@ import {
 import { useProfileStore } from "../../store/useProfileStore";
 import { useChatStore } from "../../store/useChatStore";
 import { Ionicons } from "@expo/vector-icons";
-import { useNavigation } from "expo-router";
+import { useNavigation, useRouter, usePathname } from "expo-router";
 import { useState, useEffect } from "react";
 import { Txt } from "../../components/common/Typography";
 import { toast } from "@/utils/toast";
@@ -22,6 +22,7 @@ import BottomModal from "../../components/ui/BottomModal";
 import { useModelStore } from "../../store/useModelStore";
 import { usePersonalizationStore } from "../../store/usePersonalizationStore";
 import { usePromptStore } from "../../store/usePromptStore";
+import { useCodeStore } from "../../store/useCodeStore";
 
 
 function CustomDrawerContent(props: any) {
@@ -110,6 +111,7 @@ function CustomDrawerContent(props: any) {
                 case "prompts": return "library-outline";
                 case "personalization": return "options-outline";
                 case "profile": return "person-outline";
+                case "code": return "code-slash-outline";
                 default: return "chatbubble-outline";
               }
             };
@@ -501,6 +503,92 @@ const ChatHeaderRight = () => {
   );
 };
 
+const EditorHeaderRight = () => {
+  const { colorScheme, toggleColorScheme } = useColorScheme();
+  const colors = Colors[colorScheme ?? "light"];
+  const { 
+    triggerFormat, 
+    activeFileId, 
+    setClearConfirmationOpen,
+    clearTerminalLogs,
+    triggerPreviewRefresh,
+    triggerTerminalRun,
+  } = useCodeStore();
+  const router = useRouter();
+  const pathname = usePathname();
+
+  const handleClear = () => {
+    if (!activeFileId) return;
+    setClearConfirmationOpen(true);
+  };
+
+  return (
+    <View className="flex-row items-center bg-base-200 rounded-full px-1.5 py-1 mr-4 gap-1">
+      {/* Dynamic buttons based on the active tab */}
+      
+      {pathname === "/code" && (
+        <>
+          <TouchableOpacity 
+            className="p-1.5"
+            onPress={() => router.push("/code/preview")}
+          >
+            <Ionicons name="play-outline" size={20} color={colors.success} />
+          </TouchableOpacity>
+          <TouchableOpacity 
+            className="p-1.5"
+            onPress={handleClear}
+          >
+            <Ionicons name="trash-outline" size={20} color={colors.error} />
+          </TouchableOpacity>
+          <TouchableOpacity 
+            className="p-1.5"
+            onPress={() => {
+              triggerFormat();
+              toast.success("Formatting code...");
+            }}
+          >
+            <Ionicons name="color-wand-outline" size={20} color={colors.baseContent} />
+          </TouchableOpacity>
+        </>
+      )}
+
+      {pathname === "/code/terminal" && (
+        <>
+          <TouchableOpacity 
+            className="p-1.5"
+            onPress={triggerTerminalRun}
+          >
+            <Ionicons name="play-outline" size={20} color={colors.success} />
+          </TouchableOpacity>
+          <TouchableOpacity 
+            className="p-1.5"
+            onPress={clearTerminalLogs}
+          >
+            <Ionicons name="trash-outline" size={20} color={colors.error} />
+          </TouchableOpacity>
+        </>
+      )}
+
+      {pathname === "/code/preview" && (
+        <TouchableOpacity 
+          className="p-1.5"
+          onPress={triggerPreviewRefresh}
+        >
+          <Ionicons name="refresh-outline" size={20} color={colors.success} />
+        </TouchableOpacity>
+      )}
+
+      {/* Theme toggle is common across all screens */}
+      <TouchableOpacity 
+        className="p-1.5"
+        onPress={toggleColorScheme}
+      >
+        <Ionicons name={colorScheme === 'dark' ? "sunny-outline" : "moon-outline"} size={20} color={colors.baseContent} />
+      </TouchableOpacity>
+    </View>
+  );
+};
+
 const DrawerLayout = () => {
   const { colorScheme } = useColorScheme();
   const colors = Colors[colorScheme ?? "light"];
@@ -573,7 +661,15 @@ const DrawerLayout = () => {
           drawerItemStyle: { display: "none" },
         }}
       />
-
+      <Drawer.Screen
+        name="code"
+        options={{
+          title: "Code IDE",
+          headerTitle: "",
+          headerLeft: () => <ChatHeaderLeft />,
+          headerRight: () => <EditorHeaderRight />,
+        }}
+      />
     </Drawer>
   );
 };

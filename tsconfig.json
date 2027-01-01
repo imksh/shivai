@@ -4,6 +4,7 @@
     "jsx": "react-jsx",
     "strict": true,
     "noImplicitAny": false,
+    "resolveJsonModule": true,
     "paths": {
       "@/*": [
         "./src/*"

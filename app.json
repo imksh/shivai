@@ -9,7 +9,7 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "icon": "./assets/images/logo/ai.png",
-      "bundleIdentifier": "com.imksh.shivai"
+      "bundleIdentifier": "io.github.imksh.shivai"
     },
     "android": {
       "adaptiveIcon": {
@@ -19,7 +19,7 @@
         "monochromeImage": "./assets/images/logo/ai.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.imksh.shivai",
+      "package": "io.github.imksh.shivai",
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.RECORD_AUDIO",
@@ -62,7 +62,8 @@
           ]
         }
       ],
-      "expo-speech-recognition"
+      "expo-speech-recognition",
+      "expo-sharing"
     ],
     "experiments": {
       "typedRoutes": true,

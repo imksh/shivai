@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import  { useState } from "react";
 import { View, TouchableOpacity, TextInput } from "react-native";
 import { useColorScheme } from "nativewind";
 import { Colors } from "../../constants/Colors";
