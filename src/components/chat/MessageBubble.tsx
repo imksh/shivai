@@ -1,5 +1,11 @@
 import React, { memo, useEffect, useRef, useState } from "react";
-import { Image, Text, TouchableOpacity, View } from "react-native";
+import {
+  ActivityIndicator,
+  Image,
+  Text,
+  TouchableOpacity,
+  View,
+} from "react-native";
 import { useColorScheme } from "nativewind";
 import * as Speech from "expo-speech";
 import { Ionicons } from "@expo/vector-icons";
@@ -34,15 +40,20 @@ function MessageBubble({ role, content, attachedMedia }: MessageBubbleProps) {
   const isUser = role === "user";
 
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [isSpeechLoading, setIsSpeechLoading] = useState(false);
   const [isCopied, setIsCopied] = useState(false);
   const [isImageViewerVisible, setImageViewerVisible] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const speechAttemptRef = useRef(0);
   const language = useLanguageStore((s) => s.language);
   const isSelectable = useClearableSelectable();
 
   useEffect(() => {
     return () => {
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      if (speechAttemptRef.current > 0) {
+        void Speech.stop();
+      }
     };
   }, []);
 
@@ -56,20 +67,74 @@ function MessageBubble({ role, content, attachedMedia }: MessageBubbleProps) {
       )),
   );
 
-  const handleSpeak = () => {
-    if (isSpeaking) {
-      Speech.stop();
+  const formatForSpeech = (raw: string): string => {
+    return raw
+      .replace(/```[\s\S]*?```/g, " code snippet ")
+      .replace(/`([^`\n]+)`/g, "$1")
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/^#{1,6}\s+/gm, "")
+      .replace(/\*\*([^*\n]+)\*\*|__([^_\n]+)__|\*([^*\n]+)\*/g, "$1$2$3")
+      .replace(/^\s*[-*+]\s+/gm, "")
+      .replace(/\n{2,}/g, ". ")
+      .replace(/\s+/g, " ")
+      .trim();
+  };
+
+  const handleSpeak = async () => {
+    if (isSpeaking || isSpeechLoading) {
+      speechAttemptRef.current += 1;
+      setIsSpeechLoading(false);
       setIsSpeaking(false);
-    } else {
-      Speech.speak(content, {
-        rate: 1.0,
-        language: language === "hi" ? "hi-IN" : "en-US",
-        onStart: () => setIsSpeaking(true),
-        onDone: () => setIsSpeaking(false),
-        onStopped: () => setIsSpeaking(false),
-        onError: () => setIsSpeaking(false),
-      });
+      await Speech.stop();
+      return;
     }
+
+    const rawSpokenText = formatForSpeech(content);
+    if (!rawSpokenText) return;
+    const maxLen = Math.min(Speech.maxSpeechInputLength || 4000, 3900);
+    const spokenText =
+      rawSpokenText.length > maxLen
+        ? rawSpokenText.slice(0, maxLen)
+        : rawSpokenText;
+
+    const attemptId = ++speechAttemptRef.current;
+    setIsSpeechLoading(true);
+    setIsSpeaking(false);
+
+    try {
+      if (await Speech.isSpeakingAsync()) {
+        await Speech.stop();
+      }
+    } catch {
+      // Ignore native stop/isSpeaking error
+    }
+
+    if (speechAttemptRef.current !== attemptId) return;
+
+    Speech.speak(spokenText, {
+      rate: 1.0,
+      language: language === "hi" ? "hi-IN" : "en-US",
+      onStart: () => {
+        if (speechAttemptRef.current !== attemptId) return;
+        setIsSpeechLoading(false);
+        setIsSpeaking(true);
+      },
+      onDone: () => {
+        if (speechAttemptRef.current !== attemptId) return;
+        setIsSpeechLoading(false);
+        setIsSpeaking(false);
+      },
+      onStopped: () => {
+        if (speechAttemptRef.current !== attemptId) return;
+        setIsSpeechLoading(false);
+        setIsSpeaking(false);
+      },
+      onError: () => {
+        if (speechAttemptRef.current !== attemptId) return;
+        setIsSpeechLoading(false);
+        setIsSpeaking(false);
+      },
+    });
   };
 
   const handleCopy = async () => {
@@ -302,7 +367,7 @@ function MessageBubble({ role, content, attachedMedia }: MessageBubbleProps) {
             >
               <TouchableOpacity
                 activeOpacity={0.7}
-                onPress={handleSpeak}
+                onPress={() => void handleSpeak()}
                 style={{
                   flexDirection: "row",
                   alignItems: "center",
@@ -311,13 +376,19 @@ function MessageBubble({ role, content, attachedMedia }: MessageBubbleProps) {
                   borderRadius: 8,
                 }}
               >
-                <Ionicons
-                  name={
-                    isSpeaking ? "stop-circle-outline" : "volume-medium-outline"
-                  }
-                  size={17}
-                  color={isSpeaking ? colors.primary : colors.secondary}
-                />
+                {isSpeechLoading ? (
+                  <ActivityIndicator size={17} color={colors.primary} />
+                ) : (
+                  <Ionicons
+                    name={
+                      isSpeaking
+                        ? "stop-circle-outline"
+                        : "volume-medium-outline"
+                    }
+                    size={17}
+                    color={isSpeaking ? colors.primary : colors.secondary}
+                  />
+                )}
               </TouchableOpacity>
               <TouchableOpacity
                 activeOpacity={0.7}
