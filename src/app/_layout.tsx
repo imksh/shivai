@@ -13,7 +13,7 @@ import { useFonts } from "expo-font";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 
-import { SafeAreaProvider } from "react-native-safe-area-context";
+import { SafeAreaView } from "react-native-safe-area-context";
 import BiometricLock from "../components/common/BiometricLock";
 import ThemedToast from "../components/common/AppToast";
 
@@ -76,7 +76,10 @@ export default function RootLayout() {
     <GestureHandlerRootView
       style={[{ flex: 1, backgroundColor: colors.base100 }, themeVars]}
     >
-      <SafeAreaProvider>
+      <SafeAreaView
+        edges={["bottom", "left", "right"]}
+        style={{ flex: 1, backgroundColor: colors.base100 }}
+      >
         <PaperProvider>
           <StatusBar style={colorScheme === "dark" ? "light" : "dark"} />
           <BiometricLock>
@@ -95,7 +98,7 @@ export default function RootLayout() {
           </BiometricLock>
           <ThemedToast />
         </PaperProvider>
-      </SafeAreaProvider>
+      </SafeAreaView>
     </GestureHandlerRootView>
   );
 }

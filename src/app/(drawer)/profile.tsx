@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { View, TouchableOpacity, TextInput, Linking } from "react-native";
-import { useIsFocused } from "@react-navigation/native";
+import { useIsFocused } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { useColorScheme } from "nativewind";
 import { Colors } from "../../constants/Colors";

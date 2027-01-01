@@ -12,8 +12,7 @@ import {
 } from "react-native";
 import InfinityAnimation from "@/assets/animations/infinity.json";
 import LottieView from "lottie-react-native";
-import { useIsFocused } from "@react-navigation/native";
-import { useRouter } from "expo-router";
+import { useIsFocused, useRouter } from "expo-router";
 
 import { useColorScheme } from "nativewind";
 import { Colors } from "../../constants/Colors";
@@ -878,7 +877,7 @@ export default function ChatScreen() {
         {/* Simple Floating Input Capsule (File + Input + Mic + Send) */}
         <View
           className="px-3 pt-2 bg-base-100"
-          style={{ paddingBottom: Math.max(insets.bottom, 12) }}
+          style={{ paddingBottom:12 }}
         >
           <View className="flex-row items-end bg-base-200 rounded-[28px] px-2.5 py-1.5 min-h-[52px] max-h-[120px] border border-base-300">
             {/* File Upload Icon */}
