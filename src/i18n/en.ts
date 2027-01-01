@@ -87,8 +87,11 @@ export const en = {
     thinking: "{{aiName}} is thinking...",
     speaking: "{{aiName}} is speaking...",
     tapToInterrupt: "Tap to interrupt",
+    tapToCancel: "Tap to cancel",
     tapToStop: "Tap to stop",
     tapToSpeak: "Tap to speak",
+    permissionDenied: "Microphone permission is required for Voice Mode.",
+    unavailable: "Voice recognition is not supported on this build.",
   },
   models: {
     activeLocalLabel: "Active Local Model",

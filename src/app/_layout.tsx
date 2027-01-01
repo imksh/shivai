@@ -3,7 +3,6 @@ import { useEffect, useMemo } from "react";
 import { Stack, useRouter, useSegments } from "expo-router";
 import i18n from "../i18n";
 import { useLanguageStore } from "../store/useLanguageStore";
-import Toast from "react-native-toast-message";
 import { useColorScheme, vars } from "nativewind";
 import { Colors, getThemeCssVarMap } from "../constants/Colors";
 import "./global.css";
@@ -16,6 +15,7 @@ import { StatusBar } from "expo-status-bar";
 
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import BiometricLock from "../components/common/BiometricLock";
+import ThemedToast from "../components/common/AppToast";
 
 SplashScreen.preventAutoHideAsync();
 
@@ -93,7 +93,7 @@ export default function RootLayout() {
               />
             </Stack>
           </BiometricLock>
-          <Toast />
+          <ThemedToast />
         </PaperProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>

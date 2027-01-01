@@ -325,7 +325,71 @@ export default function ChatScreen() {
     );
   };
 
-  // Voice mode: send message and return AI response as plain string
+  const preparePromptAndTemperature = async (
+    text: string,
+    historyMessages: Message[],
+    currentAttachment: any,
+    isVoice: boolean,
+  ): Promise<{ finalPrompt: string; temperature: number } | null> => {
+    let finalPrompt = text;
+    let contextSource: "attachment" | "localRag" | "webSearch" | "directChat" =
+      "directChat";
+
+    if (currentAttachment) {
+      contextSource = "attachment";
+      const isImageAttachment = currentAttachment.type?.startsWith("image");
+      finalPrompt = isImageAttachment
+        ? `[OCR Text Extracted From Attached Image "${currentAttachment.name}":\n${currentAttachment.content}]\n\nInstruction: Answer strictly based on the extracted text above. Do not invent visual objects not mentioned in the text.\n\nUser Question: ${text}`
+        : `[Attached Document "${currentAttachment.name}" Context:\n${currentAttachment.content}]\n\nUser Question: ${text}`;
+    } else {
+      const docContext =
+        documents.length > 0
+          ? documentService.searchDocuments(text, documents)
+          : "";
+
+      if (docContext) {
+        contextSource = "localRag";
+        finalPrompt = `${docContext}\n\nUser Question: ${text}`;
+      } else if (
+        useProfileStore.getState().profile.useWebSearch &&
+        shouldRunWebSearch(text)
+      ) {
+        const previousUserQueries = historyMessages
+          .filter((m) => m.role === "user" && m.content.trim().length > 0)
+          .slice(-2)
+          .map((m) => m.content);
+        const webContext = await webSearchService.search(
+          text,
+          previousUserQueries,
+        );
+        if (!useStreamingStore.getState().isStreaming) return null;
+        if (webContext) {
+          contextSource = "webSearch";
+          finalPrompt = `Live Web & News Results (summarize the actual events, facts, and headlines directly in your own words; do NOT tell the user to check external websites or subscribe to newsletters):\n${webContext}\n\nUser Question: ${text}`;
+        }
+      }
+    }
+
+    const isCodeOrMath =
+      /```|\b(?:code|function|bug|error|python|javascript|typescript|sql|algorithm|equation|solve|calculate)\b/i.test(
+        text,
+      );
+    const temperature =
+      contextSource !== "directChat" || isCodeOrMath ? 0.25 : 0.55;
+
+    appLog.info(
+      "Chat",
+      `Prompt mode resolved: ${contextSource}${isVoice ? " (voice)" : ""}`,
+      {
+        queryLength: text.length,
+        temperature,
+      },
+    );
+
+    return { finalPrompt, temperature };
+  };
+
+  // Voice mode: send message with full RAG/web context and return AI response as plain string
   const handleVoiceSend = async (text: string): Promise<string> => {
     let currentSessionId = activeSessionId;
     if (!currentSessionId) {
@@ -341,17 +405,17 @@ export default function ChatScreen() {
       content: text,
     });
 
-    const systemContext = usePersonalizationStore
+    const baseSystemContext = usePersonalizationStore
       .getState()
       .getFormattedSystemPrompt(
         useProfileStore.getState().profile.aiName || "ShivAi",
       );
-
-    const formattedMessages = buildFormattedMessages(
-      historyBeforeVoice,
-      text,
-      systemContext,
-    );
+    const systemContext = [
+      baseSystemContext,
+      "Voice Mode Instruction: Reply in clear, natural spoken sentences (2-4 sentences unless detailed steps are requested). Avoid Markdown tables, decorative symbols, or raw code formatting.",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
 
     addMessage({
       id: (Date.now() + 1).toString(),
@@ -363,14 +427,34 @@ export default function ChatScreen() {
 
     let finalVoiceResponse = "";
     try {
-      await dispatchCompletion(formattedMessages, () => {
-        // Generation done — flush final content to the persisted store once
-        if (!useStreamingStore.getState().isStreaming) return;
-        finalVoiceResponse = useStreamingStore.getState().streamingContent;
-        useStreamingStore.getState().stopStreaming();
-        updateLastMessage(finalVoiceResponse, currentSessionId);
+      const prepared = await preparePromptAndTemperature(
+        text,
+        historyBeforeVoice,
+        null,
+        true,
+      );
+      if (!prepared) {
         setIsGenerating(false);
-      });
+        return "";
+      }
+
+      const formattedMessages = buildFormattedMessages(
+        historyBeforeVoice,
+        prepared.finalPrompt,
+        systemContext,
+      );
+
+      await dispatchCompletion(
+        formattedMessages,
+        () => {
+          if (!useStreamingStore.getState().isStreaming) return;
+          finalVoiceResponse = useStreamingStore.getState().streamingContent;
+          useStreamingStore.getState().stopStreaming();
+          updateLastMessage(finalVoiceResponse, currentSessionId);
+          setIsGenerating(false);
+        },
+        { temperature: prepared.temperature },
+      );
     } catch (e: any) {
       const errorMessage = (e as any)?.message || "Unknown error";
       appLog.error("Chat", `Voice generation failed: ${errorMessage}`, e);
@@ -456,60 +540,20 @@ export default function ChatScreen() {
       );
 
     try {
-      let finalPrompt = text;
-      let contextSource:
-        "attachment" | "localRag" | "webSearch" | "directChat" = "directChat";
-
-      if (currentAttachment) {
-        contextSource = "attachment";
-        const isImageAttachment = currentAttachment.type?.startsWith("image");
-        finalPrompt = isImageAttachment
-          ? `[OCR Text Extracted From Attached Image "${currentAttachment.name}":\n${currentAttachment.content}]\n\nInstruction: Answer strictly based on the extracted text above. Do not invent visual objects not mentioned in the text.\n\nUser Question: ${text}`
-          : `[Attached Document "${currentAttachment.name}" Context:\n${currentAttachment.content}]\n\nUser Question: ${text}`;
-      } else {
-        const docContext =
-          documents.length > 0
-            ? documentService.searchDocuments(text, documents)
-            : "";
-
-        if (docContext) {
-          contextSource = "localRag";
-          finalPrompt = `${docContext}\n\nUser Question: ${text}`;
-        } else if (
-          useProfileStore.getState().profile.useWebSearch &&
-          shouldRunWebSearch(text)
-        ) {
-          const previousUserQueries = historyBeforeSend
-            .filter((m) => m.role === "user" && m.content.trim().length > 0)
-            .slice(-2)
-            .map((m) => m.content);
-          const webContext = await webSearchService.search(
-            text,
-            previousUserQueries,
-          );
-          if (!useStreamingStore.getState().isStreaming) return;
-          if (webContext) {
-            contextSource = "webSearch";
-            finalPrompt = `Live Web & News Results (summarize the actual events, facts, and headlines directly in your own words; do NOT tell the user to check external websites or subscribe to newsletters):\n${webContext}\n\nUser Question: ${text}`;
-          }
-        }
+      const prepared = await preparePromptAndTemperature(
+        text,
+        historyBeforeSend,
+        currentAttachment,
+        false,
+      );
+      if (!prepared) {
+        setIsGenerating(false);
+        return;
       }
-
-      const isCodeOrMath =
-        /```|\b(?:code|function|bug|error|python|javascript|typescript|sql|algorithm|equation|solve|calculate)\b/i.test(
-          text,
-        );
-      const targetTemperature =
-        contextSource !== "directChat" || isCodeOrMath ? 0.25 : 0.55;
-
-      appLog.info("Chat", `Prompt mode resolved: ${contextSource}`, {
-        queryLength: text.length,
-        temperature: targetTemperature,
-      });
 
       const formattedMessages = buildFormattedMessages(
         historyBeforeSend,
-        finalPrompt,
+        prepared.finalPrompt,
         systemContext,
       );
 
@@ -523,7 +567,7 @@ export default function ChatScreen() {
           updateLastMessage(finalContent, currentSessionId);
           setIsGenerating(false);
         },
-        { temperature: targetTemperature },
+        { temperature: prepared.temperature },
       );
     } catch (error: any) {
       const errorMessage = error?.message || "Unknown error occurred";
@@ -996,6 +1040,7 @@ export default function ChatScreen() {
         onClose={() => setIsVoiceMode(false)}
         aiName={profile.aiName || "ShivAi"}
         onSendMessage={handleVoiceSend}
+        onCancelGeneration={handleStop}
       />
 
       {/* Image Viewer for Attached Image */}

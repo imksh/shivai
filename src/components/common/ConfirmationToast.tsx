@@ -26,18 +26,23 @@ export default function ConfirmationToast({
     setShow(false);
   };
 
+  const isDark = colorScheme === "dark";
+
   return (
     <View className="absolute top-[50%] left-[50%] -translate-x-[50%] -translate-y-[50%] w-[90%]">
       <View
-        className="my-4 pt-8 bg-base-100"
+        className="my-4 pt-8"
         style={{
+          backgroundColor: isDark ? colors.base200 : colors.base100,
+          borderWidth: 1,
+          borderColor: colors.base300,
           borderRadius: 20,
           shadowColor: "#000",
           shadowOffset: {
             width: 0,
             height: 4,
           },
-          shadowOpacity: 0.1,
+          shadowOpacity: isDark ? 0.45 : 0.1,
           shadowRadius: 8,
           elevation: 8,
         }}

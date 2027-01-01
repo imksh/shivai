@@ -15,6 +15,7 @@ import LottieView from "lottie-react-native";
 import TypingAnimation from "@/assets/animations/typing.json";
 
 import { Colors } from "../../constants/Colors";
+import { formatForSpeech } from "../../utils/speech";
 import { useClearableSelectable } from "../../utils/textSelection";
 import { translate } from "../../i18n";
 import { useLanguageStore } from "../../store/useLanguageStore";
@@ -67,19 +68,6 @@ function MessageBubble({ role, content, attachedMedia }: MessageBubbleProps) {
       )),
   );
 
-  const formatForSpeech = (raw: string): string => {
-    return raw
-      .replace(/```[\s\S]*?```/g, " code snippet ")
-      .replace(/`([^`\n]+)`/g, "$1")
-      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-      .replace(/^#{1,6}\s+/gm, "")
-      .replace(/\*\*([^*\n]+)\*\*|__([^_\n]+)__|\*([^*\n]+)\*/g, "$1$2$3")
-      .replace(/^\s*[-*+]\s+/gm, "")
-      .replace(/\n{2,}/g, ". ")
-      .replace(/\s+/g, " ")
-      .trim();
-  };
-
   const handleSpeak = async () => {
     if (isSpeaking || isSpeechLoading) {
       speechAttemptRef.current += 1;
@@ -89,13 +77,9 @@ function MessageBubble({ role, content, attachedMedia }: MessageBubbleProps) {
       return;
     }
 
-    const rawSpokenText = formatForSpeech(content);
-    if (!rawSpokenText) return;
     const maxLen = Math.min(Speech.maxSpeechInputLength || 4000, 3900);
-    const spokenText =
-      rawSpokenText.length > maxLen
-        ? rawSpokenText.slice(0, maxLen)
-        : rawSpokenText;
+    const spokenText = formatForSpeech(content, maxLen);
+    if (!spokenText) return;
 
     const attemptId = ++speechAttemptRef.current;
     setIsSpeechLoading(true);

@@ -84,8 +84,11 @@ export const hi = {
     thinking: "{{aiName}} सोच रहा है...",
     speaking: "{{aiName}} बोल रहा है...",
     tapToInterrupt: "रोकने के लिए टैप करें",
+    tapToCancel: "रद्द करने के लिए टैप करें",
     tapToStop: "बंद करने के लिए टैप करें",
     tapToSpeak: "बोलने के लिए टैप करें",
+    permissionDenied: "वॉइस मोड के लिए माइक्रोफ़ोन अनुमति आवश्यक है।",
+    unavailable: "इस बिल्ड में वॉइस पहचान समर्थित नहीं है।",
   },
   models: {
     activeLocalLabel: "सक्रिय लोकल मॉडल",

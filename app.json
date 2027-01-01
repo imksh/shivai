@@ -74,7 +74,10 @@
         {
           "faceIDPermission": "Allow ShivAi to use Face ID to unlock the app."
         }
-      ]
+      ],
+      "expo-image",
+      "expo-sqlite",
+      "expo-web-browser"
     ],
     "experiments": {
       "typedRoutes": true,

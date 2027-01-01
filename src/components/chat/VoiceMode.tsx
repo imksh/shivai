@@ -1,23 +1,31 @@
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Modal,
-  View,
-  Text,
-  TouchableOpacity,
   Animated,
   Easing,
+  Modal,
+  Text,
+  TouchableOpacity,
+  View,
 } from "react-native";
 import LottieView from "lottie-react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as Speech from "expo-speech";
-import InfinityAnimation from "@/assets/animations/infinity.json";
-import { Colors } from "../../constants/Colors";
 import { useColorScheme } from "nativewind";
+import InfinityAnimation from "@/assets/animations/infinity.json";
+
+import { Colors } from "../../constants/Colors";
 import { translate } from "../../i18n";
 import { useLanguageStore } from "../../store/useLanguageStore";
+import { useStreamingStore } from "../../store/useStreamingStore";
+import {
+  DEFAULT_MAX_SPEECH_CHARS,
+  extractSpeakableSentences,
+  formatForSpeech,
+} from "../../utils/speech";
+import { toast } from "../../utils/toast";
 
 let ExpoSpeechRecognitionModule: any = null;
-let useSpeechRecognitionEvent = (event: string, callback: any) => {
+let useSpeechRecognitionEvent = (_event: string, _callback: any) => {
   // Dummy fallback to prevent hook rule violations if native module is missing
   useEffect(() => {}, []);
 };
@@ -45,19 +53,29 @@ interface VoiceModeProps {
   onClose: () => void;
   aiName: string;
   onSendMessage: (text: string) => Promise<string>;
+  onCancelGeneration?: () => void;
 }
 
+/**
+ * Full-screen voice assistant overlay featuring live transcript previews,
+ * incremental sentence-by-sentence streaming TTS playback, instant interruption
+ * in both thinking and speaking states, and ref-safe STT lifecycle handling.
+ */
 export default function VoiceMode({
   visible,
   onClose,
   aiName,
   onSendMessage,
+  onCancelGeneration,
 }: VoiceModeProps) {
   const { colorScheme } = useColorScheme();
   const colors = Colors[colorScheme ?? "light"];
   const isDark = colorScheme === "dark";
   const language = useLanguageStore((s) => s.language);
   const speechLocale = language === "hi" ? "hi-IN" : "en-US";
+
+  const streamingContent = useStreamingStore((s) => s.streamingContent);
+  const isStreaming = useStreamingStore((s) => s.isStreaming);
 
   const [phase, setPhase] = useState<VoicePhase>("idle");
   const [userText, setUserText] = useState("");
@@ -67,92 +85,273 @@ export default function VoiceMode({
   const [pulseAnim] = useState(() => new Animated.Value(1));
   const [fadeAnim] = useState(() => new Animated.Value(0));
   const lottieRef = useRef<LottieView>(null);
-  const isMounted = useRef(true);
-  const isSpeaking = useRef(false);
+
+  const visibleRef = useRef(visible);
+  const phaseRef = useRef<VoicePhase>("idle");
+  const partialTextRef = useRef("");
+  const userTextRef = useRef("");
+  const submittedRef = useRef(false);
+  const turnIdRef = useRef(0);
+  const spokenCursorRef = useRef(0);
+  const pendingUtterancesRef = useRef(0);
+  const generationDoneRef = useRef(false);
+  const activeStreamingRef = useRef(false);
+  const restartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    visibleRef.current = visible;
+  }, [visible]);
+
+  const setPhaseSafe = useCallback((nextPhase: VoicePhase) => {
+    phaseRef.current = nextPhase;
+    setPhase(nextPhase);
+  }, []);
+
+  const clearRestartTimer = useCallback(() => {
+    if (restartTimerRef.current) {
+      clearTimeout(restartTimerRef.current);
+      restartTimerRef.current = null;
+    }
+  }, []);
 
   const stopListening = useCallback(() => {
     try {
-      ExpoSpeechRecognitionModule.stop();
-    } catch {}
+      ExpoSpeechRecognitionModule?.stop?.();
+    } catch {
+      // Ignore native STT stop failure
+    }
+  }, []);
+
+  const stopSpeechQueue = useCallback(() => {
+    turnIdRef.current += 1;
+    pendingUtterancesRef.current = 0;
+    spokenCursorRef.current = 0;
+    activeStreamingRef.current = false;
+    void Speech.stop().catch(() => {});
   }, []);
 
   const startListening = useCallback(async () => {
-    if (!isMounted.current) return;
+    clearRestartTimer();
+    if (!visibleRef.current) return;
+
+    if (!ExpoSpeechRecognitionModule) {
+      toast.error(translate("voice.unavailable"));
+      setPhaseSafe("idle");
+      return;
+    }
+
     try {
       const { status } =
         await ExpoSpeechRecognitionModule.requestPermissionsAsync();
-      if (status !== "granted") return;
-      setPhase("listening");
+      if (!visibleRef.current) return;
+      if (status !== "granted") {
+        toast.error(translate("voice.permissionDenied"));
+        setPhaseSafe("idle");
+        return;
+      }
+
+      submittedRef.current = false;
+      partialTextRef.current = "";
+      userTextRef.current = "";
       setUserText("");
       setPartialText("");
+      setPhaseSafe("listening");
+
       await ExpoSpeechRecognitionModule.start({
         lang: speechLocale,
         interimResults: true,
         continuous: false,
       });
-    } catch (e) {
-      console.log("STT start error", e);
+    } catch {
+      if (visibleRef.current) {
+        setPhaseSafe("idle");
+      }
     }
-  }, [speechLocale]);
+  }, [clearRestartTimer, setPhaseSafe, speechLocale]);
 
-  const speakResponse = useCallback(
-    (text: string) => {
-      isSpeaking.current = true;
-      Speech.speak(text, {
-        rate: 0.95,
+  const scheduleListeningRestart = useCallback(
+    (delayMs: number = 180) => {
+      clearRestartTimer();
+      restartTimerRef.current = setTimeout(() => {
+        if (visibleRef.current && phaseRef.current !== "thinking") {
+          void startListening();
+        }
+      }, delayMs);
+    },
+    [clearRestartTimer, startListening],
+  );
+
+  const enqueueSpeechChunk = useCallback(
+    (chunk: string, turnId: number) => {
+      const clean = chunk.trim();
+      if (!clean || turnIdRef.current !== turnId || !visibleRef.current) {
+        return;
+      }
+
+      pendingUtterancesRef.current += 1;
+
+      Speech.speak(clean, {
+        rate: 1.0,
         pitch: 1.0,
         language: speechLocale,
-        onDone: () => {
-          isSpeaking.current = false;
-          if (isMounted.current) {
-            setPhase("listening");
-            setUserText("");
-            setAiText("");
-            setTimeout(() => startListening(), 400);
+        onStart: () => {
+          if (turnIdRef.current !== turnId || !visibleRef.current) return;
+          if (phaseRef.current !== "speaking") {
+            setPhaseSafe("speaking");
           }
         },
+        onDone: () => {
+          if (turnIdRef.current !== turnId) return;
+          pendingUtterancesRef.current = Math.max(
+            0,
+            pendingUtterancesRef.current - 1,
+          );
+          if (
+            generationDoneRef.current &&
+            pendingUtterancesRef.current === 0 &&
+            visibleRef.current
+          ) {
+            setUserText("");
+            setAiText("");
+            scheduleListeningRestart(200);
+          }
+        },
+        onStopped: () => {
+          if (turnIdRef.current !== turnId) return;
+          pendingUtterancesRef.current = 0;
+        },
         onError: () => {
-          isSpeaking.current = false;
-          if (isMounted.current) startListening();
+          if (turnIdRef.current !== turnId) return;
+          pendingUtterancesRef.current = Math.max(
+            0,
+            pendingUtterancesRef.current - 1,
+          );
+          if (
+            generationDoneRef.current &&
+            pendingUtterancesRef.current === 0 &&
+            visibleRef.current
+          ) {
+            scheduleListeningRestart(250);
+          }
         },
       });
     },
-    [startListening, speechLocale],
+    [scheduleListeningRestart, setPhaseSafe, speechLocale],
   );
+
+  const processStreamForSpeech = useCallback(
+    (text: string, flushAll: boolean, turnId: number) => {
+      if (turnIdRef.current !== turnId || !visibleRef.current) return;
+      const maxLen = Math.min(
+        Speech.maxSpeechInputLength || DEFAULT_MAX_SPEECH_CHARS,
+        DEFAULT_MAX_SPEECH_CHARS,
+      );
+      const { chunks, nextCursor } = extractSpeakableSentences(
+        text,
+        spokenCursorRef.current,
+        flushAll,
+        maxLen,
+      );
+      spokenCursorRef.current = nextCursor;
+      chunks.forEach((chunk) => enqueueSpeechChunk(chunk, turnId));
+    },
+    [enqueueSpeechChunk],
+  );
+
+  // Stream completed sentences incrementally into TTS as tokens arrive
+  useEffect(() => {
+    if (!visible || !activeStreamingRef.current) return;
+    if (!streamingContent && !isStreaming) return;
+    processStreamForSpeech(streamingContent, false, turnIdRef.current);
+  }, [isStreaming, processStreamForSpeech, streamingContent, visible]);
 
   const handleUserSpeech = useCallback(
     async (text: string) => {
-      if (!isMounted.current) return;
-      setPhase("thinking");
+      if (!visibleRef.current) return;
+      clearRestartTimer();
+      stopSpeechQueue();
+
+      const turnId = turnIdRef.current;
+      generationDoneRef.current = false;
+      activeStreamingRef.current = true;
+      setPhaseSafe("thinking");
       setAiText("");
 
       try {
-        let response = await onSendMessage(text);
-        if (!isMounted.current) return;
-        response = response.replace(/-{3,}\s*$/, "").trim();
-        setAiText(response);
-        setPhase("speaking");
-        speakResponse(response);
-      } catch (e) {
-        console.log("AI error:", e);
-        if (isMounted.current) startListening();
+        const rawResponse = await onSendMessage(text);
+        if (turnIdRef.current !== turnId || !visibleRef.current) return;
+
+        activeStreamingRef.current = false;
+        generationDoneRef.current = true;
+
+        const cleanDisplay = rawResponse.replace(/-{3,}\s*$/, "").trim();
+        setAiText(cleanDisplay);
+
+        // Flush any trailing partial sentence or non-streamed full response
+        processStreamForSpeech(cleanDisplay, true, turnId);
+
+        if (pendingUtterancesRef.current === 0) {
+          const fallbackChunk = formatForSpeech(cleanDisplay);
+          if (fallbackChunk) {
+            enqueueSpeechChunk(fallbackChunk, turnId);
+          } else {
+            scheduleListeningRestart(200);
+          }
+        }
+      } catch {
+        if (turnIdRef.current !== turnId || !visibleRef.current) return;
+        activeStreamingRef.current = false;
+        generationDoneRef.current = true;
+        scheduleListeningRestart(300);
       }
     },
-    [onSendMessage, speakResponse, startListening],
+    [
+      clearRestartTimer,
+      enqueueSpeechChunk,
+      onSendMessage,
+      processStreamForSpeech,
+      scheduleListeningRestart,
+      setPhaseSafe,
+      stopSpeechQueue,
+    ],
   );
 
+  const handleInterruptOrCancel = useCallback(() => {
+    clearRestartTimer();
+    stopSpeechQueue();
+    generationDoneRef.current = true;
+    if (phaseRef.current === "thinking") {
+      onCancelGeneration?.();
+    }
+    setAiText("");
+    setUserText("");
+    setPartialText("");
+    void startListening();
+  }, [clearRestartTimer, onCancelGeneration, startListening, stopSpeechQueue]);
+
   const handleClose = useCallback(() => {
-    isMounted.current = false;
-    Speech.stop();
-    try {
-      ExpoSpeechRecognitionModule.stop();
-    } catch {}
-    setPhase("idle");
+    clearRestartTimer();
+    stopListening();
+    if (phaseRef.current === "thinking") {
+      onCancelGeneration?.();
+    }
+    stopSpeechQueue();
+    setPhaseSafe("idle");
     setUserText("");
     setAiText("");
     setPartialText("");
+    partialTextRef.current = "";
+    userTextRef.current = "";
+    submittedRef.current = false;
     onClose();
-  }, [onClose]);
+  }, [
+    clearRestartTimer,
+    onCancelGeneration,
+    onClose,
+    setPhaseSafe,
+    stopListening,
+    stopSpeechQueue,
+  ]);
 
   useEffect(() => {
     if (phase === "listening") {
@@ -160,13 +359,13 @@ export default function VoiceMode({
         Animated.sequence([
           Animated.timing(pulseAnim, {
             toValue: 1.25,
-            duration: 700,
+            duration: 650,
             easing: Easing.inOut(Easing.ease),
             useNativeDriver: true,
           }),
           Animated.timing(pulseAnim, {
             toValue: 1,
-            duration: 700,
+            duration: 650,
             easing: Easing.inOut(Easing.ease),
             useNativeDriver: true,
           }),
@@ -180,65 +379,84 @@ export default function VoiceMode({
 
   useEffect(() => {
     if (visible) {
-      isMounted.current = true;
       Animated.timing(fadeAnim, {
         toValue: 1,
-        duration: 350,
+        duration: 240,
         useNativeDriver: true,
       }).start();
-      setTimeout(() => startListening(), 600);
+      const openTimer = setTimeout(() => {
+        if (visibleRef.current) {
+          void startListening();
+        }
+      }, 180);
+      return () => clearTimeout(openTimer);
     } else {
+      clearRestartTimer();
       fadeAnim.setValue(0);
     }
-  }, [visible, fadeAnim, startListening]);
+  }, [clearRestartTimer, fadeAnim, startListening, visible]);
 
   useSpeechRecognitionEvent("result", (event: any) => {
-    if (!isMounted.current) return;
-    const transcript = event.results?.[0]?.transcript || "";
-    if (event.isFinal && transcript.trim()) {
-      setUserText(transcript.trim());
+    if (!visibleRef.current || phaseRef.current !== "listening") return;
+    const transcript = (event?.results?.[0]?.transcript || "") as string;
+    if (event?.isFinal && transcript.trim()) {
+      if (submittedRef.current) return;
+      submittedRef.current = true;
+      const finalTranscript = transcript.trim();
+      partialTextRef.current = "";
+      userTextRef.current = finalTranscript;
+      setUserText(finalTranscript);
       setPartialText("");
       stopListening();
-      handleUserSpeech(transcript.trim());
+      void handleUserSpeech(finalTranscript);
     } else {
+      partialTextRef.current = transcript;
       setPartialText(transcript);
     }
   });
 
-  useSpeechRecognitionEvent("error", (event: any) => {
-    console.log("STT error", event.error);
-    if (isMounted.current && phase === "listening") {
-      setTimeout(() => startListening(), 800);
+  useSpeechRecognitionEvent("error", () => {
+    if (
+      visibleRef.current &&
+      phaseRef.current === "listening" &&
+      !submittedRef.current
+    ) {
+      scheduleListeningRestart(450);
     }
   });
 
   useSpeechRecognitionEvent("end", () => {
     if (
-      isMounted.current &&
-      phase === "listening" &&
-      !partialText &&
-      !userText
+      visibleRef.current &&
+      phaseRef.current === "listening" &&
+      !submittedRef.current &&
+      !partialTextRef.current.trim() &&
+      !userTextRef.current.trim()
     ) {
-      setTimeout(() => startListening(), 500);
+      scheduleListeningRestart(250);
     }
   });
 
-  // Phase labels and colors
+  // Live preview falls back to stored final aiText once complete
+  const displayedAiText =
+    phase === "thinking" || phase === "speaking"
+      ? streamingContent || aiText
+      : aiText;
+
   const phaseConfig = {
     idle: { label: translate("voice.idle"), color: colors.secondary },
-    listening: { label: translate("voice.listening"), color: "#22c55e" },
+    listening: { label: translate("voice.listening"), color: colors.success },
     thinking: {
       label: translate("voice.thinking", { aiName }),
       color: colors.primary,
     },
     speaking: {
       label: translate("voice.speaking", { aiName }),
-      color: "#8b5cf6",
+      color: colors.accent,
     },
   };
 
   const config = phaseConfig[phase];
-
   const lottieSpeed =
     phase === "thinking" ? 1.8 : phase === "speaking" ? 1.3 : 0.9;
 
@@ -254,7 +472,7 @@ export default function VoiceMode({
           flex: 1,
           opacity: fadeAnim,
           backgroundColor: isDark
-            ? "rgba(10, 10, 20, 0.97)"
+            ? "rgba(0, 0, 0, 0.96)"
             : "rgba(255, 255, 255, 0.97)",
           justifyContent: "space-between",
           alignItems: "center",
@@ -278,7 +496,9 @@ export default function VoiceMode({
             <TouchableOpacity
               onPress={handleClose}
               style={{
-                backgroundColor: isDark ? "#1e1e2e" : "#f0f0f5",
+                backgroundColor: colors.base200,
+                borderWidth: 1,
+                borderColor: colors.base300,
                 borderRadius: 20,
                 padding: 10,
               }}
@@ -287,12 +507,13 @@ export default function VoiceMode({
             </TouchableOpacity>
           </View>
 
-          {/* Phase label/badge at the top */}
           <View
             style={{
               flexDirection: "row",
               alignItems: "center",
-              backgroundColor: isDark ? "#1e1e2e" : "#f0f0f5",
+              backgroundColor: colors.base200,
+              borderWidth: 1,
+              borderColor: colors.base300,
               paddingHorizontal: 16,
               paddingVertical: 8,
               borderRadius: 20,
@@ -321,11 +542,10 @@ export default function VoiceMode({
           </View>
         </View>
 
-        {/* Center: Lottie + pulse ring (ONLY the circle is here to ensure perfect centering) */}
+        {/* Center: Lottie + pulse ring */}
         <View
           style={{ alignItems: "center", justifyContent: "center", flex: 1 }}
         >
-          {/* Outer pulse ring shown when listening */}
           {phase === "listening" && (
             <Animated.View
               style={{
@@ -333,28 +553,20 @@ export default function VoiceMode({
                 width: 160,
                 height: 160,
                 borderRadius: 80,
-                backgroundColor: "#22c55e22",
+                backgroundColor: `${colors.success}22`,
                 transform: [{ scale: pulseAnim }],
               }}
             />
           )}
 
-          {/* Inner colored ring */}
           <View
             style={{
               width: 130,
               height: 130,
               borderRadius: 65,
-              backgroundColor: isDark ? "#13131f" : "#f5f5ff",
+              backgroundColor: colors.base200,
               borderWidth: 2,
-              borderColor:
-                phase === "listening"
-                  ? "#22c55e55"
-                  : phase === "thinking"
-                    ? `${colors.primary}55`
-                    : phase === "speaking"
-                      ? "#8b5cf655"
-                      : `${colors.base200}`,
+              borderColor: `${config.color}55`,
               alignItems: "center",
               justifyContent: "center",
             }}
@@ -370,7 +582,7 @@ export default function VoiceMode({
           </View>
         </View>
 
-        {/* Middle-Bottom: Transcripts & AI responses */}
+        {/* Middle-Bottom: Transcripts & Live Streamed AI Response */}
         <View
           style={{
             width: "100%",
@@ -380,7 +592,6 @@ export default function VoiceMode({
             justifyContent: "center",
           }}
         >
-          {/* User speech transcript */}
           {userText || partialText ? (
             <Text
               style={{
@@ -389,7 +600,7 @@ export default function VoiceMode({
                 textAlign: "center",
                 lineHeight: 24,
                 fontStyle: partialText && !userText ? "italic" : "normal",
-                opacity: partialText && !userText ? 0.6 : 1,
+                opacity: partialText && !userText ? 0.65 : 1,
                 maxWidth: 300,
               }}
             >
@@ -397,17 +608,18 @@ export default function VoiceMode({
             </Text>
           ) : null}
 
-          {/* AI response text */}
-          {aiText ? (
+          {displayedAiText ? (
             <View
               style={{
                 marginTop: 12,
-                backgroundColor: isDark ? "#1e1e2e" : "#f0f0f5",
+                backgroundColor: colors.base200,
+                borderWidth: 1,
+                borderColor: colors.base300,
                 borderRadius: 16,
                 padding: 16,
-                maxWidth: 320,
+                maxWidth: 330,
                 borderLeftWidth: 3,
-                borderLeftColor: "#8b5cf6",
+                borderLeftColor: config.color,
               }}
             >
               <Text
@@ -420,24 +632,20 @@ export default function VoiceMode({
                 numberOfLines={4}
                 ellipsizeMode="tail"
               >
-                {aiText}
+                {displayedAiText}
               </Text>
             </View>
           ) : null}
         </View>
 
-        {/* Bottom: Manual mic tap or interrupt */}
+        {/* Bottom: Action Mic / Stop / Interrupt */}
         <View style={{ alignItems: "center" }}>
-          {phase === "speaking" ? (
+          {phase === "speaking" || phase === "thinking" ? (
             <TouchableOpacity
-              onPress={() => {
-                Speech.stop();
-                isSpeaking.current = false;
-                setPhase("listening");
-                setTimeout(() => startListening(), 300);
-              }}
+              onPress={handleInterruptOrCancel}
+              activeOpacity={0.8}
               style={{
-                backgroundColor: "#ef4444",
+                backgroundColor: colors.error,
                 width: 70,
                 height: 70,
                 borderRadius: 35,
@@ -446,16 +654,17 @@ export default function VoiceMode({
                 elevation: 6,
               }}
             >
-              <Ionicons name="mic" size={28} color="white" />
+              <Ionicons name="stop" size={26} color={colors.errorContent} />
             </TouchableOpacity>
           ) : phase === "listening" ? (
             <TouchableOpacity
               onPress={() => {
                 stopListening();
-                setPhase("idle");
+                setPhaseSafe("idle");
               }}
+              activeOpacity={0.8}
               style={{
-                backgroundColor: "#22c55e",
+                backgroundColor: colors.success,
                 width: 70,
                 height: 70,
                 borderRadius: 35,
@@ -464,28 +673,12 @@ export default function VoiceMode({
                 elevation: 6,
               }}
             >
-              <Ionicons name="mic" size={28} color="white" />
+              <Ionicons name="mic" size={28} color={colors.successContent} />
             </TouchableOpacity>
-          ) : phase === "thinking" ? (
-            <View
-              style={{
-                backgroundColor: isDark ? "#1e1e2e" : "#f0f0f5",
-                width: 70,
-                height: 70,
-                borderRadius: 35,
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <Ionicons
-                name="hourglass-outline"
-                size={28}
-                color={colors.secondary}
-              />
-            </View>
           ) : (
             <TouchableOpacity
-              onPress={startListening}
+              onPress={() => void startListening()}
+              activeOpacity={0.8}
               style={{
                 backgroundColor: colors.primary,
                 width: 70,
@@ -496,7 +689,7 @@ export default function VoiceMode({
                 elevation: 6,
               }}
             >
-              <Ionicons name="mic" size={28} color="white" />
+              <Ionicons name="mic" size={28} color={colors.primaryContent} />
             </TouchableOpacity>
           )}
 
@@ -510,9 +703,11 @@ export default function VoiceMode({
           >
             {phase === "speaking"
               ? translate("voice.tapToInterrupt")
-              : phase === "listening"
-                ? translate("voice.tapToStop")
-                : translate("voice.tapToSpeak")}
+              : phase === "thinking"
+                ? translate("voice.tapToCancel")
+                : phase === "listening"
+                  ? translate("voice.tapToStop")
+                  : translate("voice.tapToSpeak")}
           </Text>
         </View>
       </Animated.View>
