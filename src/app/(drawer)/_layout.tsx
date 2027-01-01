@@ -37,15 +37,13 @@ function CustomDrawerContent(props: any) {
   useLanguageStore((s) => s.language);
   const profile = useProfileStore((state) => state?.profile);
 
-  const {
-    sessions,
-    activeSessionId,
-    switchSession,
-    deleteSession,
-    pinSession,
-    renameSession,
-    createSession,
-  } = useChatStore((state) => state || {});
+  const sessions = useChatStore((state) => state.sessions);
+  const activeSessionId = useChatStore((state) => state.activeSessionId);
+  const switchSession = useChatStore((state) => state.switchSession);
+  const deleteSession = useChatStore((state) => state.deleteSession);
+  const pinSession = useChatStore((state) => state.pinSession);
+  const renameSession = useChatStore((state) => state.renameSession);
+  const createSession = useChatStore((state) => state.createSession);
   const activeModelId = useModelStore((state) => state?.activeModelId);
   const performanceMode = useModelStore((state) => state.performanceMode);
   const aiMode = useCloudAiStore((state) => state.mode);
@@ -761,13 +759,15 @@ const DrawerLayout = () => {
         />
       </Drawer>
 
-      <GoogleSearchModal
-        isOpen={isGoogleSearchOpen}
-        onClose={closeGoogleSearch}
-        initialQuery={googleInitialQuery}
-        autoSearchInitialQuery={googleAutoSearch}
-        suggestedQueries={googleSuggestedQueries}
-      />
+      {isGoogleSearchOpen ? (
+        <GoogleSearchModal
+          isOpen={isGoogleSearchOpen}
+          onClose={closeGoogleSearch}
+          initialQuery={googleInitialQuery}
+          autoSearchInitialQuery={googleAutoSearch}
+          suggestedQueries={googleSuggestedQueries}
+        />
+      ) : null}
     </View>
   );
 };

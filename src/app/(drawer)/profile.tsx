@@ -1,5 +1,6 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { View, TouchableOpacity, TextInput, Linking } from "react-native";
+import { useIsFocused } from "@react-navigation/native";
 import * as WebBrowser from "expo-web-browser";
 import { useColorScheme } from "nativewind";
 import { Colors } from "../../constants/Colors";
@@ -58,6 +59,16 @@ import ScrollContainer from "@/components/ui/layout/ScrollContainer";
 const Profile = () => {
   const { colorScheme, setColorScheme } = useColorScheme();
   const colors = Colors[colorScheme ?? "light"];
+  const isFocused = useIsFocused();
+  const lottieRef = useRef<LottieView>(null);
+
+  useEffect(() => {
+    if (isFocused) {
+      lottieRef.current?.play();
+    } else {
+      lottieRef.current?.pause();
+    }
+  }, [isFocused]);
   const { profile, updateProfile } = useProfileStore();
   const { clearAllSessions } = useChatStore();
   const { clearAllModels, performanceMode, setPerformanceMode } =
@@ -89,8 +100,12 @@ const Profile = () => {
   const [isTogglingLock, setIsTogglingLock] = useState(false);
   const [guideProvider, setGuideProvider] =
     useState<CloudAiProvider>(activeProvider);
-  const logs = useLogStore((s) => s.logs);
-  const errorLogCount = logs.filter((l) => l.level === "error").length;
+  const logCount = useLogStore((s) =>
+    __DEV__ && isFocused ? s.logs.length : 0,
+  );
+  const errorLogCount = useLogStore((s) =>
+    __DEV__ && isFocused ? s.logs.filter((l) => l.level === "error").length : 0,
+  );
   const language = useLanguageStore((s) => s.language);
   const setLanguage = useLanguageStore((s) => s.setLanguage);
   const {
@@ -633,36 +648,40 @@ const Profile = () => {
               </Txt>
             }
           />
-          <SettingDivider />
-          <SettingRow
-            icon="terminal-outline"
-            iconColor={colors.primary}
-            iconBg={`${colors.primary}18`}
-            label={translate("profile.viewLogs")}
-            onPress={() => setIsLogsModalOpen(true)}
-            rightElement={
-              <View className="flex-row items-center gap-1.5">
-                <Badge
-                  size="sm"
-                  variant={errorLogCount > 0 ? "error" : "neutral"}
-                  soft
-                  label={
-                    errorLogCount > 0
-                      ? translate("profile.logsErrCount", {
-                          count: errorLogCount,
-                        })
-                      : `${logs.length}`
-                  }
-                />
-                <Ionicons
-                  name="chevron-forward"
-                  size={16}
-                  color={colors.baseContent}
-                  style={{ opacity: 0.3 }}
-                />
-              </View>
-            }
-          />
+          {__DEV__ && (
+            <>
+              <SettingDivider />
+              <SettingRow
+                icon="terminal-outline"
+                iconColor={colors.primary}
+                iconBg={`${colors.primary}18`}
+                label={translate("profile.viewLogs")}
+                onPress={() => setIsLogsModalOpen(true)}
+                rightElement={
+                  <View className="flex-row items-center gap-1.5">
+                    <Badge
+                      size="sm"
+                      variant={errorLogCount > 0 ? "error" : "neutral"}
+                      soft
+                      label={
+                        errorLogCount > 0
+                          ? translate("profile.logsErrCount", {
+                              count: errorLogCount,
+                            })
+                          : `${logCount}`
+                      }
+                    />
+                    <Ionicons
+                      name="chevron-forward"
+                      size={16}
+                      color={colors.baseContent}
+                      style={{ opacity: 0.3 }}
+                    />
+                  </View>
+                }
+              />
+            </>
+          )}
           <SettingDivider />
           <SettingRow
             icon="lock-closed-outline"
@@ -743,8 +762,9 @@ const Profile = () => {
 
         <View className="items-center justify-center my-10">
           <LottieView
+            ref={lottieRef}
             source={InfinityAnimation}
-            autoPlay
+            autoPlay={isFocused}
             loop
             style={{ width: 92, height: 92 }}
           />
@@ -1023,10 +1043,12 @@ const Profile = () => {
         onChangeProvider={setGuideProvider}
       />
 
-      <AppLogsModal
-        isOpen={isLogsModalOpen}
-        onClose={() => setIsLogsModalOpen(false)}
-      />
+      {__DEV__ && isLogsModalOpen ? (
+        <AppLogsModal
+          isOpen={isLogsModalOpen}
+          onClose={() => setIsLogsModalOpen(false)}
+        />
+      ) : null}
     </View>
   );
 };

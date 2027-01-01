@@ -1,17 +1,18 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  View,
+  ActivityIndicator,
+  FlatList,
+  Image,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
-  ScrollView,
-  TouchableOpacity,
   TextInput,
-  Keyboard,
-  Image,
-  ActivityIndicator,
+  TouchableOpacity,
+  View,
 } from "react-native";
 import InfinityAnimation from "@/assets/animations/infinity.json";
 import LottieView from "lottie-react-native";
+import { useIsFocused } from "@react-navigation/native";
 import { useRouter } from "expo-router";
 
 import { useColorScheme } from "nativewind";
@@ -56,11 +57,50 @@ import Drawer from "../../components/ui/Drawer";
 import Button from "../../components/ui/buttons/Button";
 import ImageViewer from "../../components/ui/data-display/ImageViewer";
 
+const EMPTY_MESSAGES: Message[] = [];
+
+function sanitizeAssistantOutput(raw: string): string {
+  return raw
+    .replace(
+      /^(?:\d+\.\s*)?(?:Live Web & News Results|Web Search Snippets|Reference notes|OCR Text Extracted From Attached Image|System Instructions)[^\n]*:\s*\n?/gim,
+      "",
+    )
+    .trim();
+}
+
+const LiveAssistantBubble = React.memo(function LiveAssistantBubble({
+  sessionId,
+  fallbackContent,
+  attachedMedia,
+}: {
+  sessionId: string | null;
+  fallbackContent: string;
+  attachedMedia?: Message["attachedMedia"];
+}) {
+  const streamingContent = useStreamingStore((s) =>
+    s.isStreaming && s.streamingSessionId === sessionId
+      ? s.streamingContent
+      : "",
+  );
+  const displayContent = streamingContent
+    ? sanitizeAssistantOutput(streamingContent)
+    : fallbackContent;
+
+  return (
+    <MessageBubble
+      role="assistant"
+      content={displayContent}
+      attachedMedia={attachedMedia}
+    />
+  );
+});
+
 export default function ChatScreen() {
   const { colorScheme } = useColorScheme();
   const colors = Colors[colorScheme ?? "light"];
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const isFocused = useIsFocused();
   useLanguageStore((s) => s.language);
 
   const [inputText, setInputText] = useState("");
@@ -68,26 +108,25 @@ export default function ChatScreen() {
   const [isImageViewerVisible, setImageViewerVisible] = useState(false);
   const [isVoiceMode, setIsVoiceMode] = useState(false);
   const [waitingForModel, setWaitingForModel] = useState(false);
-  const scrollViewRef = useRef<ScrollView>(null);
+  const flatListRef = useRef<FlatList<Message>>(null);
+  const emptyLottieRef = useRef<LottieView>(null);
+  const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isNearBottom = useRef(true);
   const tapStartRef = useRef<{ x: number; y: number; time: number } | null>(
     null,
   );
 
-  const {
-    sessions,
-    activeSessionId,
-    createSession,
-    addMessage,
-    updateLastMessage,
-    setIsGenerating,
-    isGenerating,
-  } = useChatStore();
-
-  // Streaming store: fast in-memory buffer — no AsyncStorage writes during generation
-  const streamingContent = useStreamingStore((s) => s.streamingContent);
-  const isStreaming = useStreamingStore((s) => s.isStreaming);
-  const streamingSessionId = useStreamingStore((s) => s.streamingSessionId);
+  const activeSessionId = useChatStore((s) => s.activeSessionId);
+  const isGenerating = useChatStore((s) => s.isGenerating);
+  const createSession = useChatStore((s) => s.createSession);
+  const addMessage = useChatStore((s) => s.addMessage);
+  const updateLastMessage = useChatStore((s) => s.updateLastMessage);
+  const setIsGenerating = useChatStore((s) => s.setIsGenerating);
+  const messages = useChatStore(
+    (s) =>
+      s.sessions.find((sess) => sess.id === s.activeSessionId)?.messages ??
+      EMPTY_MESSAGES,
+  );
 
   const { documents } = useDocumentStore();
   const { profile } = useProfileStore();
@@ -106,52 +145,56 @@ export default function ChatScreen() {
   const canChat = isCloudModeActive || Boolean(activeModelId);
   const isReadyToChat = isCloudModeActive || isModelLoaded;
 
-  const activeSession = sessions.find((s) => s.id === activeSessionId);
-  const messages = React.useMemo(
-    () => activeSession?.messages || [],
-    [activeSession?.messages],
-  );
-
-  // During streaming, inject the live content into the last (assistant) message
-  // without touching the persisted store at all.
-  const displayMessages = React.useMemo(() => {
-    if (
-      !isStreaming ||
-      messages.length === 0 ||
-      streamingSessionId !== activeSessionId
-    )
-      return messages;
-    const last = messages[messages.length - 1];
-    if (last.role !== "assistant") return messages;
-    return [...messages.slice(0, -1), { ...last, content: streamingContent }];
-  }, [
-    messages,
-    isStreaming,
-    streamingContent,
-    streamingSessionId,
-    activeSessionId,
-  ]);
+  const scheduleScrollToEnd = useCallback((animated: boolean) => {
+    if (!isNearBottom.current || scrollTimerRef.current) return;
+    scrollTimerRef.current = setTimeout(() => {
+      scrollTimerRef.current = null;
+      flatListRef.current?.scrollToEnd({ animated });
+    }, 120);
+  }, []);
 
   useEffect(() => {
-    setTimeout(() => {
-      scrollViewRef.current?.scrollToEnd({ animated: true });
+    return () => {
+      if (scrollTimerRef.current) {
+        clearTimeout(scrollTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (messages.length === 0) {
+      if (isFocused) {
+        emptyLottieRef.current?.play();
+      } else {
+        emptyLottieRef.current?.pause();
+      }
+    }
+  }, [isFocused, messages.length]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      flatListRef.current?.scrollToEnd({ animated: true });
     }, 100);
+    return () => clearTimeout(timer);
     // Scroll when a new message is added (length change), not on every token
   }, [messages.length, isGenerating]);
 
   useEffect(() => {
+    let kbTimer: ReturnType<typeof setTimeout> | null = null;
     const keyboardDidShowListener = Keyboard.addListener(
       Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow",
       () => {
         if (isNearBottom.current) {
-          setTimeout(() => {
-            scrollViewRef.current?.scrollToEnd({ animated: true });
+          if (kbTimer) clearTimeout(kbTimer);
+          kbTimer = setTimeout(() => {
+            flatListRef.current?.scrollToEnd({ animated: true });
           }, 100);
         }
       },
     );
 
     return () => {
+      if (kbTimer) clearTimeout(kbTimer);
       keyboardDidShowListener.remove();
     };
   }, []);
@@ -250,29 +293,12 @@ export default function ChatScreen() {
       });
     };
 
-    if (isCloudModeActive) {
-      if (systemContext) {
-        formatted.push({ role: "system", content: systemContext });
-      }
-      appendHistory(historyMessages.slice(-12), 3500);
-      formatted.push({ role: "user", content: userPrompt });
-      return formatted;
-    }
-
-    // Tiny local models often misparse or ignore the "system" role.
-    // By injecting rules as a conversational "dummy turn", they follow instructions perfectly.
     if (systemContext) {
-      formatted.push({
-        role: "user",
-        content: `System Instructions:\n${systemContext}`,
-      });
-      formatted.push({
-        role: "assistant",
-        content: "Understood. I will follow these instructions naturally.",
-      });
+      formatted.push({ role: "system", content: systemContext });
     }
-    const historyTurnLimit = aiService.getHistoryTurnLimit();
-    appendHistory(historyMessages.slice(-historyTurnLimit), 2200);
+    const maxHistory = isCloudModeActive ? 12 : aiService.getHistoryTurnLimit();
+    const attachmentBudget = isCloudModeActive ? 3500 : 2200;
+    appendHistory(historyMessages.slice(-maxHistory), attachmentBudget);
     formatted.push({ role: "user", content: userPrompt });
     return formatted;
   };
@@ -330,17 +356,28 @@ export default function ChatScreen() {
     historyMessages: Message[],
     currentAttachment: any,
     isVoice: boolean,
-  ): Promise<{ finalPrompt: string; temperature: number } | null> => {
+  ): Promise<{
+    finalPrompt: string;
+    systemAddendum: string;
+    temperature: number;
+  } | null> => {
     let finalPrompt = text;
+    let systemAddendum = "";
     let contextSource: "attachment" | "localRag" | "webSearch" | "directChat" =
       "directChat";
 
     if (currentAttachment) {
       contextSource = "attachment";
       const isImageAttachment = currentAttachment.type?.startsWith("image");
-      finalPrompt = isImageAttachment
-        ? `[OCR Text Extracted From Attached Image "${currentAttachment.name}":\n${currentAttachment.content}]\n\nInstruction: Answer strictly based on the extracted text above. Do not invent visual objects not mentioned in the text.\n\nUser Question: ${text}`
-        : `[Attached Document "${currentAttachment.name}" Context:\n${currentAttachment.content}]\n\nUser Question: ${text}`;
+      if (isImageAttachment) {
+        systemAddendum =
+          "Answer strictly from the attached image OCR text. Never invent visual objects not mentioned in the text.";
+        finalPrompt = `Extracted image text (${currentAttachment.name}):\n${currentAttachment.content}\n\nQuestion: ${text}`;
+      } else {
+        systemAddendum =
+          "Answer accurately using the attached document excerpt provided.";
+        finalPrompt = `Document excerpt (${currentAttachment.name}):\n${currentAttachment.content}\n\nQuestion: ${text}`;
+      }
     } else {
       const docContext =
         documents.length > 0
@@ -349,7 +386,9 @@ export default function ChatScreen() {
 
       if (docContext) {
         contextSource = "localRag";
-        finalPrompt = `${docContext}\n\nUser Question: ${text}`;
+        systemAddendum =
+          "Answer accurately using the reference notes from the user's documents when relevant.";
+        finalPrompt = `Reference notes:\n${docContext}\n\nQuestion: ${text}`;
       } else if (
         useProfileStore.getState().profile.useWebSearch &&
         shouldRunWebSearch(text)
@@ -365,7 +404,9 @@ export default function ChatScreen() {
         if (!useStreamingStore.getState().isStreaming) return null;
         if (webContext) {
           contextSource = "webSearch";
-          finalPrompt = `Live Web & News Results (summarize the actual events, facts, and headlines directly in your own words; do NOT tell the user to check external websites or subscribe to newsletters):\n${webContext}\n\nUser Question: ${text}`;
+          systemAddendum =
+            "Synthesize the reference news/web facts directly in your own words. Never repeat prompt labels or tell the user to visit external websites.";
+          finalPrompt = `Reference facts:\n${webContext}\n\nQuestion: ${text}`;
         }
       }
     }
@@ -386,7 +427,7 @@ export default function ChatScreen() {
       },
     );
 
-    return { finalPrompt, temperature };
+    return { finalPrompt, systemAddendum, temperature };
   };
 
   // Voice mode: send message with full RAG/web context and return AI response as plain string
@@ -410,12 +451,6 @@ export default function ChatScreen() {
       .getFormattedSystemPrompt(
         useProfileStore.getState().profile.aiName || "ShivAi",
       );
-    const systemContext = [
-      baseSystemContext,
-      "Voice Mode Instruction: Reply in clear, natural spoken sentences (2-4 sentences unless detailed steps are requested). Avoid Markdown tables, decorative symbols, or raw code formatting.",
-    ]
-      .filter(Boolean)
-      .join("\n\n");
 
     addMessage({
       id: (Date.now() + 1).toString(),
@@ -438,6 +473,14 @@ export default function ChatScreen() {
         return "";
       }
 
+      const systemContext = [
+        baseSystemContext,
+        prepared.systemAddendum,
+        "Voice Mode: Reply in clear, natural spoken sentences (2-4 sentences unless detailed steps are requested). Avoid Markdown tables, decorative symbols, or raw code formatting.",
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+
       const formattedMessages = buildFormattedMessages(
         historyBeforeVoice,
         prepared.finalPrompt,
@@ -448,7 +491,9 @@ export default function ChatScreen() {
         formattedMessages,
         () => {
           if (!useStreamingStore.getState().isStreaming) return;
-          finalVoiceResponse = useStreamingStore.getState().streamingContent;
+          finalVoiceResponse = sanitizeAssistantOutput(
+            useStreamingStore.getState().streamingContent,
+          );
           useStreamingStore.getState().stopStreaming();
           updateLastMessage(finalVoiceResponse, currentSessionId);
           setIsGenerating(false);
@@ -530,10 +575,10 @@ export default function ChatScreen() {
     setIsGenerating(true);
     useStreamingStore.getState().startStreaming(currentSessionId);
     requestAnimationFrame(() => {
-      scrollViewRef.current?.scrollToEnd({ animated: true });
+      flatListRef.current?.scrollToEnd({ animated: true });
     });
 
-    const systemContext = usePersonalizationStore
+    const baseSystemContext = usePersonalizationStore
       .getState()
       .getFormattedSystemPrompt(
         useProfileStore.getState().profile.aiName || "ShivAi",
@@ -551,6 +596,10 @@ export default function ChatScreen() {
         return;
       }
 
+      const systemContext = [baseSystemContext, prepared.systemAddendum]
+        .filter(Boolean)
+        .join("\n\n");
+
       const formattedMessages = buildFormattedMessages(
         historyBeforeSend,
         prepared.finalPrompt,
@@ -562,7 +611,9 @@ export default function ChatScreen() {
         () => {
           // Generation complete — write to persisted store exactly once
           if (!useStreamingStore.getState().isStreaming) return;
-          const finalContent = useStreamingStore.getState().streamingContent;
+          const finalContent = sanitizeAssistantOutput(
+            useStreamingStore.getState().streamingContent,
+          );
           useStreamingStore.getState().stopStreaming();
           updateLastMessage(finalContent, currentSessionId);
           setIsGenerating(false);
@@ -629,109 +680,130 @@ export default function ChatScreen() {
         behavior="padding"
         keyboardVerticalOffset={headerHeightOffset}
       >
-        {/* Messages List */}
-        <ScrollView
-          ref={scrollViewRef}
-          showsVerticalScrollIndicator={false}
-          className="flex-1"
-          scrollEventThrottle={16}
-          onScroll={(e) => {
-            const { layoutMeasurement, contentOffset, contentSize } =
-              e.nativeEvent;
-            const paddingToBottom = 50;
-            isNearBottom.current =
-              layoutMeasurement.height + contentOffset.y >=
-              contentSize.height - paddingToBottom;
-          }}
-          contentContainerStyle={{
-            padding: 16,
-            paddingBottom: 24,
-            flexGrow: 1,
-          }}
-          onContentSizeChange={() => {
-            if (isNearBottom.current) {
-              scrollViewRef.current?.scrollToEnd({ animated: !isStreaming });
-            }
-          }}
-        >
-          {messages.length === 0 ? (
-            <View className="flex-1 justify-center items-center px-5">
-              <LottieView
-                source={InfinityAnimation}
-                autoPlay
-                loop
-                style={{ width: 100, height: 100 }}
-              />
-              <Badge
-                label={
-                  isCloudModeActive
-                    ? translate("chat.cloudBadge", {
-                        provider: activeCloudMeta.shortLabel,
-                      })
-                    : translate("chat.privacyBadge")
-                }
-                variant={isCloudModeActive ? "info" : "primary"}
-                soft
-                size="sm"
-                className="mx-auto mt-4 mb-2"
-              />
-              <Txt
-                variant="xl"
-                weight="bold"
-                className="text-center text-base-content mb-2"
-                t={
-                  isCloudModeActive
-                    ? "chat.cloudAssistantTitle"
-                    : "chat.localAssistantTitle"
-                }
-                params={{ aiName: profile.aiName || "ShivAi" }}
-              >
-                {profile.aiName || "ShivAi"}{" "}
-                {isCloudModeActive ? "Cloud Assistant" : "Local Assistant"}
-              </Txt>
-              <Txt variant="base" className="text-secondary text-center mb-8">
-                {isCloudModeActive
-                  ? translate("chat.cloudSubtitle", {
-                      provider: activeCloudMeta.name,
-                      model:
-                        selectedModels[activeProvider] ||
-                        activeCloudMeta.defaultModel,
+        {/* Virtualized Messages List */}
+        {messages.length === 0 ? (
+          <View className="flex-1 justify-center items-center px-5">
+            <LottieView
+              ref={emptyLottieRef}
+              source={InfinityAnimation}
+              autoPlay={isFocused}
+              loop
+              style={{ width: 100, height: 100 }}
+            />
+            <Badge
+              label={
+                isCloudModeActive
+                  ? translate("chat.cloudBadge", {
+                      provider: activeCloudMeta.shortLabel,
                     })
-                  : translate("chat.offlineSubtitle")}
-              </Txt>
+                  : translate("chat.privacyBadge")
+              }
+              variant={isCloudModeActive ? "info" : "primary"}
+              soft
+              size="sm"
+              className="mx-auto mt-4 mb-2"
+            />
+            <Txt
+              variant="xl"
+              weight="bold"
+              className="text-center text-base-content mb-2"
+              t={
+                isCloudModeActive
+                  ? "chat.cloudAssistantTitle"
+                  : "chat.localAssistantTitle"
+              }
+              params={{ aiName: profile.aiName || "ShivAi" }}
+            >
+              {profile.aiName || "ShivAi"}{" "}
+              {isCloudModeActive ? "Cloud Assistant" : "Local Assistant"}
+            </Txt>
+            <Txt variant="base" className="text-secondary text-center mb-8">
+              {isCloudModeActive
+                ? translate("chat.cloudSubtitle", {
+                    provider: activeCloudMeta.name,
+                    model:
+                      selectedModels[activeProvider] ||
+                      activeCloudMeta.defaultModel,
+                  })
+                : translate("chat.offlineSubtitle")}
+            </Txt>
 
-              {!canChat && (
-                <TouchableOpacity
-                  className="bg-primary px-6 py-3 rounded-full flex-row items-center mt-2 shadow-sm"
-                  onPress={() => router.push("/models")}
+            {!canChat && (
+              <TouchableOpacity
+                className="bg-primary px-6 py-3 rounded-full flex-row items-center mt-2 shadow-sm"
+                onPress={() => router.push("/models")}
+              >
+                <Ionicons
+                  name="cube"
+                  size={20}
+                  color={colors.primaryContent}
+                  style={{ marginRight: 8 }}
+                />
+                <Txt
+                  weight="bold"
+                  style={{ color: colors.primaryContent }}
+                  t="chat.selectModelCta"
                 >
-                  <Ionicons
-                    name="cube"
-                    size={20}
-                    color={colors.primaryContent}
-                    style={{ marginRight: 8 }}
+                  Select a Model
+                </Txt>
+              </TouchableOpacity>
+            )}
+          </View>
+        ) : (
+          <FlatList
+            ref={flatListRef}
+            data={messages}
+            keyExtractor={(item) => item.id}
+            showsVerticalScrollIndicator={false}
+            className="flex-1"
+            keyboardShouldPersistTaps="handled"
+            initialNumToRender={12}
+            maxToRenderPerBatch={6}
+            windowSize={9}
+            removeClippedSubviews={Platform.OS === "android"}
+            scrollEventThrottle={16}
+            onScroll={(e) => {
+              const { layoutMeasurement, contentOffset, contentSize } =
+                e.nativeEvent;
+              const paddingToBottom = 50;
+              isNearBottom.current =
+                layoutMeasurement.height + contentOffset.y >=
+                contentSize.height - paddingToBottom;
+            }}
+            contentContainerStyle={{
+              padding: 16,
+              paddingBottom: 24,
+              flexGrow: 1,
+            }}
+            onContentSizeChange={() => {
+              if (isNearBottom.current) {
+                scheduleScrollToEnd(!isGenerating);
+              }
+            }}
+            renderItem={({ item, index }) => {
+              const isActiveStreamingLast =
+                isGenerating &&
+                index === messages.length - 1 &&
+                item.role === "assistant";
+              if (isActiveStreamingLast) {
+                return (
+                  <LiveAssistantBubble
+                    sessionId={activeSessionId}
+                    fallbackContent={item.content}
+                    attachedMedia={item.attachedMedia}
                   />
-                  <Txt
-                    weight="bold"
-                    style={{ color: colors.primaryContent }}
-                    t="chat.selectModelCta"
-                  >
-                    Select a Model
-                  </Txt>
-                </TouchableOpacity>
-              )}
-            </View>
-          ) : (
-            displayMessages.map((msg) => (
-              <MessageBubble
-                key={msg.id}
-                role={msg.role}
-                content={msg.content}
-                attachedMedia={msg.attachedMedia}
-              />
-            ))
-          )}
-        </ScrollView>
+                );
+              }
+              return (
+                <MessageBubble
+                  role={item.role}
+                  content={item.content}
+                  attachedMedia={item.attachedMedia}
+                />
+              );
+            }}
+          />
+        )}
 
         {/* Attached Document Pill */}
         {attachedDocument && (
@@ -1034,14 +1106,16 @@ export default function ChatScreen() {
         })}
       </Drawer>
 
-      {/* Voice Mode Overlay */}
-      <VoiceMode
-        visible={isVoiceMode}
-        onClose={() => setIsVoiceMode(false)}
-        aiName={profile.aiName || "ShivAi"}
-        onSendMessage={handleVoiceSend}
-        onCancelGeneration={handleStop}
-      />
+      {/* Voice Mode Overlay (mounted only when active to avoid idle Lottie & stream work) */}
+      {isVoiceMode ? (
+        <VoiceMode
+          visible={isVoiceMode}
+          onClose={() => setIsVoiceMode(false)}
+          aiName={profile.aiName || "ShivAi"}
+          onSendMessage={handleVoiceSend}
+          onCancelGeneration={handleStop}
+        />
+      ) : null}
 
       {/* Image Viewer for Attached Image */}
       {attachedDocument && attachedDocument.type?.startsWith("image") && (

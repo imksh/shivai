@@ -42,6 +42,7 @@ function serializeDetails(details: unknown): string | undefined {
 export const useLogStore = create<LogState>()((set) => ({
   logs: [],
   addLog: (level, tag, message, details) => {
+    if (typeof __DEV__ !== "undefined" && !__DEV__) return;
     const serialized = serializeDetails(details);
     const entry: AppLogEntry = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -64,6 +65,7 @@ function emitLog(
   message: string,
   details?: unknown,
 ) {
+  if (typeof __DEV__ !== "undefined" && !__DEV__) return;
   useLogStore.getState().addLog(level, tag, message, details);
   const prefix = `[${tag}] ${message}`;
   if (level === "error") {

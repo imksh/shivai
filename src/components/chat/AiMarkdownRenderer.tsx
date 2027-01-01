@@ -3,6 +3,7 @@ import { Linking, Platform, ScrollView, Text, View } from "react-native";
 import { useColorScheme } from "nativewind";
 import { Colors } from "../../constants/Colors";
 import { useGoogleSearchStore } from "../../store/useGoogleSearchStore";
+import { formatLatexToReadable } from "../../utils/mathFormat";
 import { FontFamily } from "../common/Typography";
 import CodeBlock from "./CodeBlock";
 
@@ -16,6 +17,7 @@ type InlineToken =
   | { type: "bold"; text: string }
   | { type: "italic"; text: string }
   | { type: "code"; text: string }
+  | { type: "math"; text: string }
   | { type: "link"; label: string; url: string };
 
 interface ListItem {
@@ -28,6 +30,7 @@ type MarkdownBlock =
   | { type: "heading"; level: number; text: string }
   | { type: "paragraph"; text: string }
   | { type: "code"; lang?: string; code: string }
+  | { type: "math"; expr: string }
   | { type: "table"; headers: string[]; rows: string[][] }
   | { type: "list"; ordered: boolean; items: ListItem[] }
   | { type: "blockquote"; text: string }
@@ -36,7 +39,7 @@ type MarkdownBlock =
 function parseInlineTokens(text: string): InlineToken[] {
   const tokens: InlineToken[] = [];
   const regex =
-    /(\*\*[^*\n]+\*\*|__[^_\n]+__|`[^`\n]+`|\[[^\]]+\]\([^)]+\)|\*[^*\n]+\*)/g;
+    /(\*\*[^*\n]+\*\*|__[^_\n]+__|`[^`\n]+`|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|\$\$[^\n]+?\$\$|\$(?!\d+(?:[.,]\d+)?(?:\s|$))[^\s$\n][^$\n]*?[^\s$\n]\$|\[[^\]]+\]\([^)]+\)|\*[^*\n]+\*)/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
@@ -52,6 +55,20 @@ function parseInlineTokens(text: string): InlineToken[] {
       tokens.push({ type: "bold", text: raw.slice(2, -2) });
     } else if (raw.startsWith("`") && raw.endsWith("`")) {
       tokens.push({ type: "code", text: raw.slice(1, -1) });
+    } else if (
+      (raw.startsWith("\\(") && raw.endsWith("\\)")) ||
+      (raw.startsWith("\\[") && raw.endsWith("\\]")) ||
+      (raw.startsWith("$$") && raw.endsWith("$$"))
+    ) {
+      tokens.push({
+        type: "math",
+        text: formatLatexToReadable(raw.slice(2, -2)),
+      });
+    } else if (raw.startsWith("$") && raw.endsWith("$")) {
+      tokens.push({
+        type: "math",
+        text: formatLatexToReadable(raw.slice(1, -1)),
+      });
     } else if (raw.startsWith("[")) {
       const linkMatch = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(raw);
       if (linkMatch) {
@@ -134,6 +151,36 @@ function parseMarkdownBlocks(input: string): MarkdownBlock[] {
       }
       if (i < lines.length) i++;
       blocks.push({ type: "code", lang, code: codeLines.join("\n") });
+      continue;
+    }
+
+    // Standalone display math block: \[ ... \] or $$ ... $$
+    if (trimmed.startsWith("$$") || trimmed.startsWith("\\[")) {
+      const isDollar = trimmed.startsWith("$$");
+      const closeTag = isDollar ? "$$" : "\\]";
+      const afterOpen = trimmed.slice(2).trim();
+      if (afterOpen.endsWith(closeTag) && afterOpen.length >= closeTag.length) {
+        const expr = afterOpen.slice(0, -closeTag.length).trim();
+        if (expr) blocks.push({ type: "math", expr });
+        i++;
+        continue;
+      }
+      const mathLines: string[] = [];
+      if (afterOpen) mathLines.push(afterOpen);
+      i++;
+      while (i < lines.length) {
+        const nextTrim = lines[i].trim();
+        if (nextTrim.endsWith(closeTag)) {
+          const beforeClose = nextTrim.slice(0, -closeTag.length).trim();
+          if (beforeClose) mathLines.push(beforeClose);
+          i++;
+          break;
+        }
+        mathLines.push(nextTrim);
+        i++;
+      }
+      const combined = mathLines.join(" ").trim();
+      if (combined) blocks.push({ type: "math", expr: combined });
       continue;
     }
 
@@ -333,6 +380,20 @@ export function AiMarkdownRenderer({
           </Text>
         );
       }
+      if (token.type === "math") {
+        return (
+          <Text
+            key={idx}
+            style={{
+              fontFamily: FontFamily.semibold,
+              color: theme.baseContent,
+              backgroundColor: inlineCodeBg,
+            }}
+          >
+            {` ${token.text} `}
+          </Text>
+        );
+      }
       if (token.type === "link") {
         return (
           <Text
@@ -449,6 +510,39 @@ export function AiMarkdownRenderer({
               isDark={isDark}
               selectable={selectable}
             />
+          );
+        }
+
+        if (block.type === "math") {
+          return (
+            <View
+              key={idx}
+              style={{
+                width: "100%",
+                backgroundColor: theme.base100,
+                borderWidth: 1,
+                borderColor: theme.base300,
+                borderLeftWidth: 3,
+                borderLeftColor: theme.primary,
+                borderRadius: 12,
+                paddingHorizontal: 14,
+                paddingVertical: 10,
+              }}
+            >
+              <Text
+                selectable={selectable}
+                selectionColor={`${theme.primary}35`}
+                style={{
+                  fontFamily: FontFamily.semibold,
+                  fontSize: 15,
+                  lineHeight: 22,
+                  color: theme.baseContent,
+                  includeFontPadding: false,
+                }}
+              >
+                {formatLatexToReadable(block.expr)}
+              </Text>
+            </View>
           );
         }
 
