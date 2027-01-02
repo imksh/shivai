@@ -2,6 +2,7 @@ import { Drawer, DrawerItem, DrawerToggleButton } from "expo-router/drawer";
 import { useColorScheme } from "nativewind";
 import { Colors } from "../../constants/Colors";
 import {
+  AppState,
   View,
   TouchableOpacity,
   Modal,
@@ -15,8 +16,7 @@ import { useNavigation } from "expo-router";
 import { useState, useEffect } from "react";
 import { Txt } from "../../components/common/Typography";
 import { toast } from "@/utils/toast";
-import { aiService } from "../../services/ai.service";
-import { documentDirectory } from "expo-file-system/legacy";
+import { ensureActiveModelLoaded } from "../../utils/modelLoader";
 import CustomDrawer from "../../components/ui/Drawer";
 import Button from "../../components/ui/buttons/Button";
 import { useModelStore } from "../../store/useModelStore";
@@ -53,28 +53,7 @@ function CustomDrawerContent(props: any) {
   );
 
   useEffect(() => {
-    const autoLoadModel = async () => {
-      if (aiMode === "cloud" && hasCloudKey) {
-        if (aiService.isLoaded) {
-          await aiService.release();
-          useModelStore.getState().setIsModelLoaded(false);
-        }
-        return;
-      }
-      if (activeModelId) {
-        try {
-          console.log("[AutoLoad] Initializing model on startup...");
-          const fileUri = `${documentDirectory}${activeModelId}.gguf`;
-          useModelStore.getState().setIsModelLoaded(false);
-          await aiService.loadModel(fileUri, performanceMode);
-          useModelStore.getState().setIsModelLoaded(true);
-        } catch (e) {
-          console.error("Auto load failed", e);
-          useModelStore.getState().setIsModelLoaded(false);
-        }
-      }
-    };
-    autoLoadModel();
+    void ensureActiveModelLoaded();
   }, [
     activeModelId,
     performanceMode,
@@ -82,6 +61,27 @@ function CustomDrawerContent(props: any) {
     activeCloudProvider,
     hasCloudKey,
   ]);
+
+  useEffect(() => {
+    let prevState = AppState.currentState;
+    const sub = AppState.addEventListener("change", (nextState) => {
+      const returnedToForeground =
+        prevState !== "active" && nextState === "active";
+      prevState = nextState;
+      if (!returnedToForeground) return;
+
+      const store = useModelStore.getState();
+      if (
+        store.activeModelId &&
+        !store.isModelLoaded &&
+        !store.isModelLoading &&
+        store.modelLoadErrorType === "memory"
+      ) {
+        void ensureActiveModelLoaded();
+      }
+    });
+    return () => sub.remove();
+  }, []);
 
   const [renameId, setRenameId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState("");

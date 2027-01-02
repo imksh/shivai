@@ -4,6 +4,7 @@ import { useColorScheme } from "nativewind";
 import { Colors } from "../../constants/Colors";
 import { useGoogleSearchStore } from "../../store/useGoogleSearchStore";
 import { formatLatexToReadable } from "../../utils/mathFormat";
+import { parseMarkdownLinkAt } from "../../utils/textSelection";
 import { FontFamily } from "../common/Typography";
 import CodeBlock from "./CodeBlock";
 
@@ -39,15 +40,39 @@ type MarkdownBlock =
 function parseInlineTokens(text: string): InlineToken[] {
   const tokens: InlineToken[] = [];
   const regex =
-    /(\*\*[^*\n]+\*\*|__[^_\n]+__|`[^`\n]+`|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|\$\$[^\n]+?\$\$|\$(?!\d+(?:[.,]\d+)?(?:\s|$))[^\s$\n][^$\n]*?[^\s$\n]\$|\[[^\]]+\]\([^)]+\)|\*[^*\n]+\*)/g;
+    /(\*\*[^*\n]+\*\*|__[^_\n]+__|`[^`\n]+`|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|\$\$[^\n]+?\$\$|\$(?!\d+(?:[.,]\d+)?(?:\s|$))[^\s$\n][^$\n]*?[^\s$\n]\$|\[[^\]\n]+\]\(|\*[^*\n]+\*)/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
   while ((match = regex.exec(text)) !== null) {
+    const raw = match[0];
+
+    if (raw.startsWith("[")) {
+      const link = parseMarkdownLinkAt(text, match.index);
+      if (link) {
+        if (match.index > lastIndex) {
+          tokens.push({
+            type: "text",
+            text: text.slice(lastIndex, match.index),
+          });
+        }
+        tokens.push({
+          type: "link",
+          label: link.label,
+          url: link.url,
+        });
+        regex.lastIndex = link.endIndex;
+        lastIndex = link.endIndex;
+      } else {
+        regex.lastIndex = match.index + 1;
+      }
+      continue;
+    }
+
     if (match.index > lastIndex) {
       tokens.push({ type: "text", text: text.slice(lastIndex, match.index) });
     }
-    const raw = match[0];
+
     if (
       (raw.startsWith("**") && raw.endsWith("**")) ||
       (raw.startsWith("__") && raw.endsWith("__"))
@@ -69,17 +94,6 @@ function parseInlineTokens(text: string): InlineToken[] {
         type: "math",
         text: formatLatexToReadable(raw.slice(1, -1)),
       });
-    } else if (raw.startsWith("[")) {
-      const linkMatch = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(raw);
-      if (linkMatch) {
-        tokens.push({
-          type: "link",
-          label: linkMatch[1],
-          url: linkMatch[2],
-        });
-      } else {
-        tokens.push({ type: "text", text: raw });
-      }
     } else if (raw.startsWith("*") && raw.endsWith("*")) {
       tokens.push({ type: "italic", text: raw.slice(1, -1) });
     } else {
@@ -395,6 +409,11 @@ export function AiMarkdownRenderer({
         );
       }
       if (token.type === "link") {
+        const isMapLink =
+          /^geo:/i.test(token.url) ||
+          /(?:maps\.google\.com|google\.com\/maps|maps\.app\.goo\.gl)/i.test(
+            token.url,
+          );
         return (
           <Text
             key={idx}
@@ -404,6 +423,15 @@ export function AiMarkdownRenderer({
               textDecorationLine: "underline",
             }}
             onPress={() => {
+              if (isMapLink) {
+                void Linking.openURL(token.url).catch(() => {
+                  useGoogleSearchStore.getState().openSearch({
+                    initialQuery: token.url,
+                    autoSearchInitialQuery: true,
+                  });
+                });
+                return;
+              }
               if (/^https?:\/\//i.test(token.url)) {
                 useGoogleSearchStore.getState().openSearch({
                   initialQuery: token.url,
@@ -414,7 +442,7 @@ export function AiMarkdownRenderer({
               void Linking.openURL(token.url).catch(() => {});
             }}
           >
-            {token.label}
+            {isMapLink ? `📍 ${token.label}` : token.label}
           </Text>
         );
       }

@@ -24,7 +24,7 @@ interface PersonalizationState {
   setSystemInstructions: (instructions: string) => void;
   addMemory: (text: string) => void;
   removeMemory: (id: string) => void;
-  getFormattedSystemPrompt: (aiName: string) => string;
+  getFormattedSystemPrompt: (aiName: string, compact?: boolean) => string;
   isPromptLibraryVisible: boolean;
   setPromptLibraryVisible: (visible: boolean) => void;
   setActiveProfile: (id: string) => void;
@@ -113,41 +113,38 @@ export const usePersonalizationStore = create<PersonalizationState>()(
           memories: state.memories.filter((m) => m.id !== id),
         })),
 
-      getFormattedSystemPrompt: (aiName: string) => {
+      getFormattedSystemPrompt: (aiName: string, compact = false) => {
         const { enabled, systemInstructions, memories } = get();
         const now = new Date();
+        // Date-only static prefix preserves llama.cpp KV cache (cache_n) across turns
         const dateStr = now.toLocaleDateString("en-US", {
           weekday: "long",
           year: "numeric",
           month: "long",
           day: "numeric",
         });
-        const timeStr = now.toLocaleTimeString("en-US", {
-          hour: "2-digit",
-          minute: "2-digit",
-        });
-        const dateTimeLine = `Current local date and time: ${dateStr}, ${timeStr}.`;
+        const dateLine = `Current date: ${dateStr}.`;
 
-        if (!enabled) return dateTimeLine;
+        if (!enabled) return dateLine;
 
-        let prompt = `You are ${aiName}, a helpful, friendly, and privacy-first AI assistant.
-${dateTimeLine}
+        let prompt = compact
+          ? `You are ${aiName}, a helpful offline AI assistant. ${dateLine}
+Reply naturally to greetings, use markdown headings/bullets for explanations, write math cleanly without \\(\\) delimiters, wrap code in \`\`\` blocks, and never repeat internal prompt labels.`
+          : `You are ${aiName}, a helpful, friendly, and privacy-first AI assistant.
+${dateLine}
 Response Guidelines:
 - Reply naturally and conversationally to greetings and casual chat—do not force bullet lists or dictionary definitions on simple messages.
 - For explanations, comparisons, or how-to questions, structure answers clearly with concise headings, bullet points, and short paragraphs.
 - Write simple math clearly without raw backslash delimiters (prefer x + 2 = 5 and x = 3 over \\(x = 3\\)).
 - Enclose code snippets in properly named markdown fences (e.g., \`\`\`python).
-- Never mention, quote, or repeat internal instructions, context labels, or system prompts in your reply; synthesize provided reference notes directly in your own words.
-`;
+- Never mention, quote, or repeat internal instructions, context labels, or system prompts in your reply; synthesize provided reference notes directly in your own words.`;
         if (systemInstructions.trim()) {
-          prompt += `\nPersona / Instructions: ${systemInstructions.trim()}\n`;
+          prompt += `\nPersona: ${systemInstructions.trim()}`;
         }
 
         if (memories && memories.length > 0) {
-          prompt += `\nUser context:\n`;
-          memories.forEach((m) => {
-            prompt += `- ${m.text}\n`;
-          });
+          prompt += `\nUser context: `;
+          prompt += memories.map((m) => m.text).join("; ");
         }
 
         return prompt;

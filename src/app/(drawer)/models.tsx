@@ -1,8 +1,14 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import { ScrollView, TouchableOpacity, View } from "react-native";
 import { useColorScheme } from "nativewind";
 import { Ionicons } from "@expo/vector-icons";
 import { Colors } from "../../constants/Colors";
+import {
+  AVAILABLE_MODELS,
+  type AvailableModel,
+  detectModelEngine,
+  getModelFileName,
+} from "../../config/models";
 import { useModelStore } from "../../store/useModelStore";
 import { useCloudAiStore } from "../../store/useCloudAiStore";
 import { useLanguageStore } from "../../store/useLanguageStore";
@@ -13,9 +19,11 @@ import {
   createDownloadResumable,
   getInfoAsync,
   deleteAsync,
+  type DownloadResumable,
 } from "expo-file-system/legacy";
 import { toast } from "../../utils/toast";
 import { aiService, getDeviceTotalMemoryGb } from "../../services/ai.service";
+import { classifyModelLoadError } from "../../utils/modelLoader";
 
 import { Txt } from "../../components/common/Typography";
 import Card from "../../components/ui/data-display/Card";
@@ -28,73 +36,7 @@ import ProgressBar from "../../components/ui/feedback/ProgressBar";
 import Drawer from "../../components/ui/Drawer";
 import Input from "../../components/ui/inputs/Input";
 import SearchBar from "../../components/ui/inputs/SearchBar";
-
-const AVAILABLE_MODELS = [
-  {
-    id: "smollm2-135m-instruct",
-    name: "SmolLM2 (135M Instruct)",
-    size: "140 MB",
-    description:
-      "Extremely lightweight and fast model for basic tasks. Suitable for entry-level and older phones (2GB+ RAM).",
-    url: "https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q4_K_M.gguf",
-  },
-  {
-    id: "smollm2-360m-instruct",
-    name: "SmolLM2 (360M Instruct)",
-    size: "270 MB",
-    description:
-      "Lightweight and capable model for efficient on-device inference. Suitable for budget phones (3GB+ RAM).",
-    url: "https://huggingface.co/bartowski/SmolLM2-360M-Instruct-GGUF/resolve/main/SmolLM2-360M-Instruct-Q4_K_M.gguf",
-  },
-  {
-    id: "qwen2.5-0.5b-instruct",
-    name: "Qwen 2.5 (0.5B Instruct)",
-    size: "400 MB",
-    description:
-      "Fast and lightweight model by Alibaba, excellent for general chat. Suitable for budget to mid-range phones (3GB+ RAM).",
-    url: "https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf",
-  },
-  {
-    id: "tinyllama-1.1b-chat",
-    name: "TinyLlama 1.1B (Chat)",
-    size: "637 MB",
-    description:
-      "Ultra-fast and lightweight model, optimized for lightning-speed mobile CPU inference. Suitable for mid-range phones (4GB+ RAM).",
-    url: "https://huggingface.co/TheBloke/TinyLlama-1.1B-Chat-v1.0-GGUF/resolve/main/tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf",
-  },
-  {
-    id: "phi-3-mini",
-    name: "Phi-3 Mini (4K)",
-    size: "2.3 GB",
-    description:
-      "Fast and lightweight model suitable for general chat and reasoning. Suitable for high-end phones (6GB+ RAM).",
-    url: "https://huggingface.co/microsoft/Phi-3-mini-4k-instruct-gguf/resolve/main/Phi-3-mini-4k-instruct-q4.gguf",
-  },
-  {
-    id: "qwen2.5-3b-instruct",
-    name: "Qwen 2.5 (3B Instruct)",
-    size: "2.0 GB",
-    description:
-      "Strong 3B model with great reasoning and coding capabilities. Suitable for high-end phones (6GB+ RAM).",
-    url: "https://huggingface.co/bartowski/Qwen2.5-3B-Instruct-GGUF/resolve/main/Qwen2.5-3B-Instruct-Q4_K_M.gguf",
-  },
-  {
-    id: "llama-3.2-3b-instruct",
-    name: "Llama 3.2 (3B Instruct)",
-    size: "2.1 GB",
-    description:
-      "Multilingual model by Meta, optimized for dialogue and summarization. Suitable for high-end phones (6GB+ RAM).",
-    url: "https://huggingface.co/bartowski/Llama-3.2-3B-Instruct-GGUF/resolve/main/Llama-3.2-3B-Instruct-Q4_K_M.gguf",
-  },
-  {
-    id: "llama-3-8b",
-    name: "Llama 3 (8B Instruct)",
-    size: "4.7 GB",
-    description:
-      "Highly capable model by Meta, quantized for mobile. Suitable for flagship phones (8GB+ RAM).",
-    url: "https://huggingface.co/QuantFactory/Meta-Llama-3-8B-Instruct-GGUF/resolve/main/Meta-Llama-3-8B-Instruct.Q4_K_M.gguf",
-  },
-];
+import ConfirmationToast from "../../components/common/ConfirmationToast";
 
 export default function ModelsScreen() {
   const { colorScheme } = useColorScheme();
@@ -122,10 +64,21 @@ export default function ModelsScreen() {
 
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [downloadProgress, setDownloadProgress] = useState(0);
+  const [isCancellingDownload, setIsCancellingDownload] = useState(false);
+  const [showCancelConfirm, setShowCancelConfirm] = useState(false);
   const [activatingId, setActivatingId] = useState<string | null>(null);
+  const downloadResumableRef = useRef<DownloadResumable | null>(null);
+  const activeDownloadUriRef = useRef<string | null>(null);
+  const isDownloadCancelledRef = useRef(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [filterTab, setFilterTab] = useState<
-    "all" | "downloaded" | "lightweight" | "capable"
+    | "all"
+    | "recommended"
+    | "google"
+    | "chat"
+    | "coding"
+    | "compact"
+    | "downloaded"
   >("all");
 
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -134,8 +87,22 @@ export default function ModelsScreen() {
   const [newModelDesc, setNewModelDesc] = useState("");
   const [newModelUrl, setNewModelUrl] = useState("");
 
-  const allModels = useMemo(
-    () => [...AVAILABLE_MODELS, ...customAvailableModels],
+  const allModels: AvailableModel[] = useMemo(
+    () => [
+      ...AVAILABLE_MODELS,
+      ...customAvailableModels.map((m) => {
+        const engine = detectModelEngine(m.url, m.engine);
+        return {
+          ...m,
+          engine,
+          filename: getModelFileName({ id: m.id, url: m.url, engine }),
+          category: "chat" as const,
+          capabilities: [],
+          speedDots: 2 as const,
+          sizeGb: 1.5,
+        };
+      }),
+    ],
     [customAvailableModels],
   );
 
@@ -144,13 +111,17 @@ export default function ModelsScreen() {
     [allModels, activeModelId],
   );
 
+  const runtimeInfo = isModelLoaded ? aiService.getRuntimeInfo() : null;
+
   const filteredModels = allModels.filter((model) => {
     const isDownloaded = models.some((m) => m.id === model.id);
     if (filterTab === "downloaded" && !isDownloaded) return false;
-    if (filterTab === "lightweight" && !model.size.toUpperCase().includes("MB"))
+    if (filterTab === "recommended" && model.category !== "recommended")
       return false;
-    if (filterTab === "capable" && !model.size.toUpperCase().includes("GB"))
-      return false;
+    if (filterTab === "google" && model.category !== "google") return false;
+    if (filterTab === "chat" && model.category !== "chat") return false;
+    if (filterTab === "coding" && model.category !== "coding") return false;
+    if (filterTab === "compact" && model.category !== "compact") return false;
 
     const q = searchQuery.trim().toLowerCase();
     if (!q) return true;
@@ -182,9 +153,13 @@ export default function ModelsScreen() {
 
     setDownloadingId(modelId);
     setDownloadProgress(0);
+    setIsCancellingDownload(false);
+    isDownloadCancelledRef.current = false;
 
     try {
-      const fileUri = `${documentDirectory}${modelDef.id}.gguf`;
+      const filename = getModelFileName(modelDef);
+      const fileUri = `${documentDirectory}${filename}`;
+      activeDownloadUriRef.current = fileUri;
 
       const downloadResumable = createDownloadResumable(
         modelDef.url,
@@ -199,14 +174,20 @@ export default function ModelsScreen() {
           }
         },
       );
+      downloadResumableRef.current = downloadResumable;
 
       const result = await downloadResumable.downloadAsync();
+
+      if (isDownloadCancelledRef.current) {
+        return;
+      }
 
       if (result && result.uri) {
         addModel({
           id: modelDef.id,
           name: modelDef.name,
-          filename: `${modelDef.id}.gguf`,
+          filename,
+          engine: modelDef.engine,
           size: result.headers?.["content-length"]
             ? parseInt(result.headers["content-length"])
             : 0,
@@ -218,10 +199,42 @@ export default function ModelsScreen() {
         );
       }
     } catch (e: any) {
-      toast.error(`Failed: ${e?.message || "Network Error"}`);
+      if (!isDownloadCancelledRef.current) {
+        toast.error(`Failed: ${e?.message || "Network Error"}`);
+      }
     } finally {
+      downloadResumableRef.current = null;
+      activeDownloadUriRef.current = null;
       setDownloadingId(null);
+      setDownloadProgress(0);
+      setIsCancellingDownload(false);
+      setShowCancelConfirm(false);
     }
+  };
+
+  const handleCancelDownload = async () => {
+    if (!downloadResumableRef.current || isCancellingDownload) return;
+    setIsCancellingDownload(true);
+    isDownloadCancelledRef.current = true;
+    const targetUri = activeDownloadUriRef.current;
+    try {
+      await downloadResumableRef.current.cancelAsync();
+    } catch {
+      // Ignore cancel error if already closed
+    }
+    if (targetUri) {
+      try {
+        await deleteAsync(targetUri, { idempotent: true });
+      } catch {
+        // Ignore cleanup failure
+      }
+    }
+    downloadResumableRef.current = null;
+    activeDownloadUriRef.current = null;
+    setDownloadingId(null);
+    setDownloadProgress(0);
+    setIsCancellingDownload(false);
+    toast.info(translate("models.downloadCancelled"));
   };
 
   const handleSetActive = async (modelId: string) => {
@@ -231,7 +244,12 @@ export default function ModelsScreen() {
     }
     setActivatingId(modelId);
     try {
-      const fileUri = `${documentDirectory}${modelId}.gguf`;
+      const downloaded = models.find((m) => m.id === modelId);
+      const modelDef = allModels.find((m) => m.id === modelId);
+      const filename =
+        downloaded?.filename || getModelFileName(modelDef ?? { id: modelId });
+      const engine = downloaded?.engine ?? modelDef?.engine;
+      const fileUri = `${documentDirectory}${filename}`;
 
       // Verify the file exists and has a reasonable size
       const fileInfo = await getInfoAsync(fileUri);
@@ -254,20 +272,28 @@ export default function ModelsScreen() {
       );
 
       useModelStore.getState().setIsModelLoaded(false);
+      useModelStore.getState().setIsModelLoading(true);
+      useModelStore.getState().clearModelLoadError();
 
       if (activeModelId && activeModelId !== modelId) {
         await aiService.release();
       }
 
-      await aiService.loadModel(fileUri, performanceMode);
+      await aiService.loadModel(fileUri, performanceMode, engine);
       setActiveModel(modelId);
       useModelStore.getState().setIsModelLoaded(true);
+      useModelStore.getState().clearModelLoadError();
       toast.success(translate("models.modelReadyToast"));
     } catch (e: any) {
       console.error("[Models] Load error:", e);
+      const classified = classifyModelLoadError(e);
       useModelStore.getState().setIsModelLoaded(false);
+      useModelStore
+        .getState()
+        .setModelLoadError(classified.message, classified.type);
       toast.error(`Load failed: ${e?.message || "Unknown error"}`);
     } finally {
+      useModelStore.getState().setIsModelLoading(false);
       setActivatingId(null);
     }
   };
@@ -276,6 +302,7 @@ export default function ModelsScreen() {
     if (activatingId || downloadingId) return;
     await aiService.release();
     useModelStore.getState().setIsModelLoaded(false);
+    useModelStore.getState().clearModelLoadError();
     toast.info(translate("models.unloadedToast"));
   };
 
@@ -289,7 +316,11 @@ export default function ModelsScreen() {
       return;
     }
     try {
-      const fileUri = `${documentDirectory}${modelId}.gguf`;
+      const downloaded = models.find((m) => m.id === modelId);
+      const modelDef = allModels.find((m) => m.id === modelId);
+      const filename =
+        downloaded?.filename || getModelFileName(modelDef ?? { id: modelId });
+      const fileUri = `${documentDirectory}${filename}`;
       const fileInfo = await getInfoAsync(fileUri);
       if (fileInfo.exists) {
         await deleteAsync(fileUri, { idempotent: true });
@@ -314,7 +345,11 @@ export default function ModelsScreen() {
       if (resolvedUrl.includes("huggingface.co")) {
         if (resolvedUrl.includes("/blob/")) {
           resolvedUrl = resolvedUrl.replace("/blob/", "/resolve/");
-        } else if (!resolvedUrl.endsWith(".gguf")) {
+        } else if (
+          !resolvedUrl.endsWith(".gguf") &&
+          !resolvedUrl.endsWith(".litertlm") &&
+          !resolvedUrl.endsWith(".task")
+        ) {
           const match = resolvedUrl.match(/huggingface\.co\/([^/]+\/[^/]+)/);
           if (match) {
             const repoId = match[1];
@@ -324,10 +359,20 @@ export default function ModelsScreen() {
             );
             if (response.ok) {
               const files = await response.json();
+              const litertFiles = files.filter(
+                (f: any) =>
+                  f.path.endsWith(".litertlm") || f.path.endsWith(".task"),
+              );
               const ggufFiles = files.filter((f: any) =>
                 f.path.endsWith(".gguf"),
               );
-              if (ggufFiles.length > 0) {
+              if (litertFiles.length > 0 && ggufFiles.length === 0) {
+                const preferred =
+                  litertFiles.find((f: any) =>
+                    f.path.toLowerCase().includes("gpu"),
+                  ) || litertFiles[0];
+                resolvedUrl = `https://huggingface.co/${repoId}/resolve/main/${preferred.path}`;
+              } else if (ggufFiles.length > 0) {
                 const preferred =
                   ggufFiles.find((f: any) =>
                     f.path.toLowerCase().includes("q4_k_m"),
@@ -363,6 +408,7 @@ export default function ModelsScreen() {
         description: newModelDesc || "Custom imported model",
         url: resolvedUrl,
         size: "Custom",
+        engine: detectModelEngine(resolvedUrl),
       });
 
       setNewModelTitle("");
@@ -457,11 +503,25 @@ export default function ModelsScreen() {
                 align="center"
                 className="mt-3 pt-2.5 border-t border-base-300"
               >
-                <Txt variant="xs" className="text-secondary flex-1 pr-2">
-                  {deviceRamGb !== null
-                    ? translate("models.deviceRamNote", { ram: deviceRamGb })
-                    : ""}
-                </Txt>
+                <View className="flex-1 pr-2">
+                  {runtimeInfo ? (
+                    <Txt
+                      variant="xs"
+                      weight="semibold"
+                      className="text-primary"
+                    >
+                      {runtimeInfo.backendLabel}
+                      {runtimeInfo.lastTps
+                        ? ` • ${runtimeInfo.lastTps} tok/s`
+                        : ""}
+                    </Txt>
+                  ) : null}
+                  {deviceRamGb !== null ? (
+                    <Txt variant="xs" className="text-secondary mt-0.5">
+                      {translate("models.deviceRamNote", { ram: deviceRamGb })}
+                    </Txt>
+                  ) : null}
+                </View>
                 {!isCloudModeActive && isModelLoaded && (
                   <Button
                     label={translate("models.unload")}
@@ -498,16 +558,31 @@ export default function ModelsScreen() {
                   }),
                 },
                 {
+                  id: "recommended",
+                  label: translate("models.filterRecommended"),
+                },
+                {
+                  id: "google",
+                  label: translate("models.filterGoogle"),
+                },
+                {
+                  id: "chat",
+                  label: translate("models.filterChat"),
+                },
+                {
+                  id: "coding",
+                  label: translate("models.filterCoding"),
+                },
+                {
+                  id: "compact",
+                  label: translate("models.filterCompact"),
+                },
+                {
                   id: "downloaded",
                   label: translate("models.filterDownloaded", {
                     count: models.length,
                   }),
                 },
-                {
-                  id: "lightweight",
-                  label: translate("models.filterLightweight"),
-                },
-                { id: "capable", label: translate("models.filterCapable") },
               ] as const
             ).map((tab) => {
               const active = filterTab === tab.id;
@@ -617,12 +692,49 @@ export default function ModelsScreen() {
                               align="center"
                               className="mt-1 flex-wrap"
                             >
+                              <View className="flex-row items-center gap-1 px-2 py-0.5 rounded-full bg-base-100 border border-base-300">
+                                {[1, 2, 3].map((dot) => (
+                                  <View
+                                    key={dot}
+                                    style={{
+                                      width: 6,
+                                      height: 6,
+                                      borderRadius: 3,
+                                      backgroundColor:
+                                        dot <= model.speedDots
+                                          ? colors.baseContent
+                                          : colors.base300,
+                                    }}
+                                  />
+                                ))}
+                                <Txt
+                                  variant="xxs"
+                                  weight="semibold"
+                                  className="text-secondary ml-0.5"
+                                >
+                                  {model.size}
+                                </Txt>
+                              </View>
                               <Badge
-                                label={model.size}
-                                variant="secondary"
+                                label={
+                                  model.engine === "litert"
+                                    ? translate("models.engineLiteRt")
+                                    : translate("models.engineGguf")
+                                }
+                                variant={
+                                  model.engine === "litert" ? "info" : "neutral"
+                                }
                                 soft
                                 size="sm"
                               />
+                              {model.capabilities?.includes("vision") ? (
+                                <Badge
+                                  label={translate("models.badgeVision")}
+                                  variant="accent"
+                                  soft
+                                  size="sm"
+                                />
+                              ) : null}
                               {isActive ? (
                                 <Badge
                                   label={translate("models.badgeActive")}
@@ -639,8 +751,7 @@ export default function ModelsScreen() {
                               ) : null}
                               {deviceRamGb !== null &&
                                 deviceRamGb <= 8.5 &&
-                                /gb/i.test(model.size) &&
-                                parseFloat(model.size) >= 3 && (
+                                model.sizeGb >= 3 && (
                                   <Badge
                                     label={translate("models.heavyWarning")}
                                     variant="warning"
@@ -662,26 +773,52 @@ export default function ModelsScreen() {
 
                       {isDownloading && (
                         <View className="bg-base-100 p-3 rounded-xl border border-base-300">
-                          <HStack justify="space-between" className="mb-1.5">
+                          <HStack
+                            justify="space-between"
+                            align="center"
+                            className="mb-2"
+                          >
                             <Txt
                               variant="xs"
                               weight="semibold"
                               t="models.downloading"
                             >
-                              Downloading GGUF...
+                              Downloading model...
                             </Txt>
-                            <Txt
-                              variant="xs"
-                              weight="bold"
-                              className="text-primary"
-                            >
-                              {Math.round(downloadProgress * 100)}%
-                            </Txt>
+                            <HStack align="center" spacing={10}>
+                              <Txt
+                                variant="xs"
+                                weight="bold"
+                                className="text-primary"
+                              >
+                                {Math.round(downloadProgress * 100)}%
+                              </Txt>
+                            </HStack>
                           </HStack>
                           <ProgressBar
                             progress={downloadProgress * 100}
                             height={6}
                           />
+                          <TouchableOpacity
+                            onPress={() => setShowCancelConfirm(true)}
+                            disabled={isCancellingDownload}
+                            className="flex-row items-center gap-1 px-2.5 py-1 rounded-full bg-error/10 border border-error/30 w-fit ml-auto mt-2"
+                            activeOpacity={0.7}
+                          >
+                            <Ionicons
+                              name="close-circle-outline"
+                              size={14}
+                              color={colors.error}
+                            />
+                            <Txt
+                              variant="xxs"
+                              weight="semibold"
+                              style={{ color: colors.error }}
+                              t="models.cancelDownload"
+                            >
+                              Cancel
+                            </Txt>
+                          </TouchableOpacity>
                         </View>
                       )}
 
@@ -787,6 +924,18 @@ export default function ModelsScreen() {
         icon="add-outline"
         onPress={() => setIsAddModalOpen(true)}
       />
+
+      {showCancelConfirm && downloadingId && (
+        <ConfirmationToast
+          name={translate("models.confirmCancelTitle")}
+          message={translate("models.confirmCancelMsg", {
+            name:
+              allModels.find((m) => m.id === downloadingId)?.name ?? "Model",
+          })}
+          fun={() => void handleCancelDownload()}
+          setShow={setShowCancelConfirm}
+        />
+      )}
     </View>
   );
 }

@@ -16,7 +16,10 @@ import TypingAnimation from "@/assets/animations/typing.json";
 
 import { Colors } from "../../constants/Colors";
 import { formatForSpeech } from "../../utils/speech";
-import { useClearableSelectable } from "../../utils/textSelection";
+import {
+  extractVisibleText,
+  useClearableSelectable,
+} from "../../utils/textSelection";
 import { translate } from "../../i18n";
 import { useLanguageStore } from "../../store/useLanguageStore";
 import { useGoogleSearchStore } from "../../store/useGoogleSearchStore";
@@ -122,7 +125,7 @@ function MessageBubble({ role, content, attachedMedia }: MessageBubbleProps) {
   };
 
   const handleCopy = async () => {
-    await Clipboard.setStringAsync(content);
+    await Clipboard.setStringAsync(extractVisibleText(content));
     setIsCopied(true);
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     copyTimerRef.current = setTimeout(() => setIsCopied(false), 1800);

@@ -2,6 +2,8 @@ import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
+import { type ModelEngine } from "../config/models";
+
 export interface Model {
   id: string;
   name: string;
@@ -9,9 +11,12 @@ export interface Model {
   size: number;
   downloadedAt: string;
   isActive: boolean;
+  engine?: ModelEngine;
 }
 
 export type LocalAiPerformanceMode = "fast" | "balanced" | "quality";
+
+export type ModelLoadErrorType = "memory" | "other";
 
 export interface CustomAvailableModel {
   id: string;
@@ -19,6 +24,7 @@ export interface CustomAvailableModel {
   size: string;
   description: string;
   url: string;
+  engine?: ModelEngine;
 }
 
 interface ModelState {
@@ -26,8 +32,17 @@ interface ModelState {
   customAvailableModels: CustomAvailableModel[];
   activeModelId: string | null;
   isModelLoaded: boolean;
+  isModelLoading: boolean;
+  modelLoadError: string | null;
+  modelLoadErrorType: ModelLoadErrorType | null;
   performanceMode: LocalAiPerformanceMode;
   setIsModelLoaded: (loaded: boolean) => void;
+  setIsModelLoading: (loading: boolean) => void;
+  setModelLoadError: (
+    error: string | null,
+    type?: ModelLoadErrorType | null,
+  ) => void;
+  clearModelLoadError: () => void;
   setModels: (models: Model[]) => void;
   setActiveModel: (id: string) => void;
   setPerformanceMode: (mode: LocalAiPerformanceMode) => void;
@@ -45,8 +60,19 @@ export const useModelStore = create<ModelState>()(
       customAvailableModels: [],
       activeModelId: null,
       isModelLoaded: false,
+      isModelLoading: false,
+      modelLoadError: null,
+      modelLoadErrorType: null,
       performanceMode: "balanced",
       setIsModelLoaded: (loaded) => set({ isModelLoaded: loaded }),
+      setIsModelLoading: (loading) => set({ isModelLoading: loading }),
+      setModelLoadError: (error, type = "other") =>
+        set({
+          modelLoadError: error,
+          modelLoadErrorType: error ? (type ?? "other") : null,
+        }),
+      clearModelLoadError: () =>
+        set({ modelLoadError: null, modelLoadErrorType: null }),
       setPerformanceMode: (performanceMode) => set({ performanceMode }),
       setModels: (models) => set({ models }),
       addModel: (model) =>

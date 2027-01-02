@@ -40,11 +40,17 @@ import {
 import { appLog } from "../../store/useLogStore";
 import { documentService } from "../../services/document.service";
 import {
+  isLocationRelevantQuery,
+  isShortFollowUpQuery,
+  NEARBY_INTENT_PATTERN,
   shouldRunWebSearch,
   webSearchService,
 } from "../../services/webSearch.service";
+import { getEffectiveLocation } from "../../services/location.service";
 import { clearChatTextSelection } from "../../utils/textSelection";
 import { toast } from "../../utils/toast";
+import { ensureActiveModelLoaded } from "../../utils/modelLoader";
+import { notifyGenerationCompleted } from "../../services/notification.service";
 
 import VoiceMode from "../../components/chat/VoiceMode";
 
@@ -64,6 +70,7 @@ function sanitizeAssistantOutput(raw: string): string {
       /^(?:\d+\.\s*)?(?:Live Web & News Results|Web Search Snippets|Reference notes|OCR Text Extracted From Attached Image|System Instructions)[^\n]*:\s*\n?/gim,
       "",
     )
+    .replace(/\s*[-—]?\s*\[[^\]]*\]\([^)]*$/g, "")
     .trim();
 }
 
@@ -128,8 +135,11 @@ export default function ChatScreen() {
   );
 
   const { documents } = useDocumentStore();
-  const { profile } = useProfileStore();
+  const { profile, updateProfile } = useProfileStore();
   const isModelLoaded = useModelStore((state) => state.isModelLoaded);
+  const isModelLoading = useModelStore((state) => state.isModelLoading);
+  const modelLoadError = useModelStore((state) => state.modelLoadError);
+  const modelLoadErrorType = useModelStore((state) => state.modelLoadErrorType);
   const activeModelId = useModelStore((state) => state.activeModelId);
   const {
     mode: aiMode,
@@ -208,6 +218,12 @@ export default function ChatScreen() {
   }, [isModelLoaded, waitingForModel, profile.aiName]);
 
   useEffect(() => {
+    if (modelLoadError && waitingForModel) {
+      setTimeout(() => setWaitingForModel(false), 0);
+    }
+  }, [modelLoadError, waitingForModel]);
+
+  useEffect(() => {
     setTimeout(() => setWaitingForModel(false), 0);
   }, [activeModelId]);
 
@@ -279,9 +295,12 @@ export default function ChatScreen() {
         }
       }
       slice.forEach((m, idx) => {
+        const trimmed = m.content.trim();
         if (
           (m.role === "user" || m.role === "assistant") &&
-          m.content.trim().length > 0
+          trimmed.length > 0 &&
+          !trimmed.startsWith("Error:") &&
+          trimmed !== translate("chat.cancelled")
         ) {
           const budget = idx === lastAttachedIndex ? recentChars : 450;
           formatted.push({
@@ -305,7 +324,11 @@ export default function ChatScreen() {
   const dispatchCompletion = async (
     formattedMessages: CloudChatMessage[],
     onComplete: () => void,
-    options?: { temperature?: number },
+    options?: {
+      temperature?: number;
+      imagePath?: string;
+      sessionId?: string | null;
+    },
   ) => {
     const onToken = (tokens: string) => {
       useStreamingStore.getState().appendTokens(tokens);
@@ -359,19 +382,47 @@ export default function ChatScreen() {
     finalPrompt: string;
     systemAddendum: string;
     temperature: number;
+    imagePath?: string;
   } | null> => {
     let finalPrompt = text;
     let systemAddendum = "";
+    let imagePath: string | undefined;
     let contextSource: "attachment" | "localRag" | "webSearch" | "directChat" =
       "directChat";
+    const hasPriorLocationQuery = historyMessages
+      .slice(-6)
+      .some((m) => m.role === "user" && isLocationRelevantQuery(m.content));
+    const isShortFollowUp = isShortFollowUpQuery(text);
+    const locationNeeded =
+      isLocationRelevantQuery(text) ||
+      (isShortFollowUp && hasPriorLocationQuery);
+    const isLocationEnabled =
+      useProfileStore.getState().profile.locationEnabled;
+    const resolvedLocation =
+      locationNeeded && isLocationEnabled
+        ? await getEffectiveLocation({ requestPermission: true })
+        : null;
 
     if (currentAttachment) {
       contextSource = "attachment";
       const isImageAttachment = currentAttachment.type?.startsWith("image");
       if (isImageAttachment) {
-        systemAddendum =
-          "Answer strictly from the attached image OCR text. Never invent visual objects not mentioned in the text.";
-        finalPrompt = `Extracted image text (${currentAttachment.name}):\n${currentAttachment.content}\n\nQuestion: ${text}`;
+        if (
+          !isCloudModeActive &&
+          aiService.canAcceptVision &&
+          currentAttachment.path
+        ) {
+          imagePath = currentAttachment.path;
+          systemAddendum =
+            "Answer accurately based on what you observe in the attached image.";
+          finalPrompt = currentAttachment.content?.trim()
+            ? `${text}\n\n[Detected text hint: ${currentAttachment.content.slice(0, 600)}]`
+            : text;
+        } else {
+          systemAddendum =
+            "Answer strictly from the attached image OCR text. Never invent visual objects not mentioned in the text.";
+          finalPrompt = `Extracted image text (${currentAttachment.name}):\n${currentAttachment.content}\n\nQuestion: ${text}`;
+        }
       } else {
         systemAddendum =
           "Answer accurately using the attached document excerpt provided.";
@@ -396,18 +447,49 @@ export default function ChatScreen() {
           .filter((m) => m.role === "user" && m.content.trim().length > 0)
           .slice(-2)
           .map((m) => m.content);
-        const webContext = await webSearchService.search(
+        const rawWebContext = await webSearchService.search(
           text,
           previousUserQueries,
+          resolvedLocation,
         );
         if (!useStreamingStore.getState().isStreaming) return null;
-        if (webContext) {
+        if (rawWebContext) {
+          const isNearbyContext =
+            NEARBY_INTENT_PATTERN.test(text) ||
+            (isShortFollowUp && hasPriorLocationQuery);
+          const localLimit = isNearbyContext ? 2200 : 1200;
+          const webContext =
+            !isCloudModeActive && rawWebContext.length > localLimit
+              ? rawWebContext.slice(0, localLimit)
+              : rawWebContext;
           contextSource = "webSearch";
-          systemAddendum =
-            "Synthesize the reference news/web facts directly in your own words. Never repeat prompt labels or tell the user to visit external websites.";
+          systemAddendum = isNearbyContext
+            ? "List the exact place names, distances, and copy each place's clickable [Map](url) link from Reference facts verbatim as bullet points. Never invent URLs or suggest directories like Zomato, Justdial, Swiggy, OpenTable, Tripadvisor, or Restaurant Guru."
+            : "Synthesize the reference news/web facts and nearby places directly in your own words. Never repeat prompt labels or tell the user to visit external websites.";
           finalPrompt = `Reference facts:\n${webContext}\n\nQuestion: ${text}`;
+        } else if (
+          (NEARBY_INTENT_PATTERN.test(text) ||
+            (isShortFollowUp && hasPriorLocationQuery)) &&
+          !resolvedLocation &&
+          !isLocationEnabled
+        ) {
+          systemAddendum =
+            "User location sharing is currently disabled. Politely tell the user to turn on Location Context in Profile settings (or specify a city/area name, e.g. 'restaurants in Connaught Place') so you can find nearby places. Do not suggest visiting Google Maps, Zomato, Justdial, or other external search sites.";
         }
       }
+    }
+
+    // Inject volatile local location & time only into the user turn when requested, preserving KV prefix cache
+    if (resolvedLocation?.label) {
+      finalPrompt = `[Approximate user location: ${resolvedLocation.label}]\n\n${finalPrompt}`;
+    }
+
+    if (/\b(?:time|samay|clock)\b/i.test(text)) {
+      const timeStr = new Date().toLocaleTimeString("en-US", {
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+      finalPrompt = `[Current local time: ${timeStr}]\n\n${finalPrompt}`;
     }
 
     const isCodeOrMath =
@@ -423,10 +505,11 @@ export default function ChatScreen() {
       {
         queryLength: text.length,
         temperature,
+        hasVisionImage: Boolean(imagePath),
       },
     );
 
-    return { finalPrompt, systemAddendum, temperature };
+    return { finalPrompt, systemAddendum, temperature, imagePath };
   };
 
   // Voice mode: send message with full RAG/web context and return AI response as plain string
@@ -449,6 +532,7 @@ export default function ChatScreen() {
       .getState()
       .getFormattedSystemPrompt(
         useProfileStore.getState().profile.aiName || "ShivAi",
+        !isCloudModeActive,
       );
 
     addMessage({
@@ -472,18 +556,20 @@ export default function ChatScreen() {
         return "";
       }
 
-      const systemContext = [
-        baseSystemContext,
-        prepared.systemAddendum,
+      const userTurnPrompt = [
+        prepared.systemAddendum
+          ? `[Instruction: ${prepared.systemAddendum}]`
+          : "",
         "Voice Mode: Reply in clear, natural spoken sentences (2-4 sentences unless detailed steps are requested). Avoid Markdown tables, decorative symbols, or raw code formatting.",
+        prepared.finalPrompt,
       ]
         .filter(Boolean)
         .join("\n\n");
 
       const formattedMessages = buildFormattedMessages(
         historyBeforeVoice,
-        prepared.finalPrompt,
-        systemContext,
+        userTurnPrompt,
+        baseSystemContext,
       );
 
       await dispatchCompletion(
@@ -497,7 +583,10 @@ export default function ChatScreen() {
           updateLastMessage(finalVoiceResponse, currentSessionId);
           setIsGenerating(false);
         },
-        { temperature: prepared.temperature },
+        {
+          temperature: prepared.temperature,
+          sessionId: currentSessionId,
+        },
       );
     } catch (e: any) {
       const errorMessage = (e as any)?.message || "Unknown error";
@@ -532,6 +621,9 @@ export default function ChatScreen() {
 
       if (!isModelLoaded) {
         setWaitingForModel(true);
+        if (modelLoadError && !isModelLoading) {
+          void ensureActiveModelLoaded();
+        }
         toast.info(translate("chat.modelLoadingWait"));
         return;
       }
@@ -581,6 +673,7 @@ export default function ChatScreen() {
       .getState()
       .getFormattedSystemPrompt(
         useProfileStore.getState().profile.aiName || "ShivAi",
+        !isCloudModeActive,
       );
 
     try {
@@ -595,14 +688,19 @@ export default function ChatScreen() {
         return;
       }
 
-      const systemContext = [baseSystemContext, prepared.systemAddendum]
+      const userTurnPrompt = [
+        prepared.systemAddendum
+          ? `[Instruction: ${prepared.systemAddendum}]`
+          : "",
+        prepared.finalPrompt,
+      ]
         .filter(Boolean)
         .join("\n\n");
 
       const formattedMessages = buildFormattedMessages(
         historyBeforeSend,
-        prepared.finalPrompt,
-        systemContext,
+        userTurnPrompt,
+        baseSystemContext,
       );
 
       await dispatchCompletion(
@@ -616,8 +714,17 @@ export default function ChatScreen() {
           useStreamingStore.getState().stopStreaming();
           updateLastMessage(finalContent, currentSessionId);
           setIsGenerating(false);
+          void notifyGenerationCompleted({
+            aiName: profile.aiName || "ShivAi",
+            sessionId: currentSessionId,
+            preview: finalContent,
+          });
         },
-        { temperature: prepared.temperature },
+        {
+          temperature: prepared.temperature,
+          imagePath: prepared.imagePath,
+          sessionId: currentSessionId,
+        },
       );
     } catch (error: any) {
       const errorMessage = error?.message || "Unknown error occurred";
@@ -630,6 +737,12 @@ export default function ChatScreen() {
       updateLastMessage(`Error: ${errorMessage}`, currentSessionId);
       toast.error(errorMessage);
       setIsGenerating(false);
+      void notifyGenerationCompleted({
+        aiName: profile.aiName || "ShivAi",
+        sessionId: currentSessionId,
+        preview: errorMessage,
+        isError: true,
+      });
     }
   };
 
@@ -658,21 +771,97 @@ export default function ChatScreen() {
       }}
     >
       {!isCloudModeActive && activeModelId && !isModelLoaded && (
-        <View className="bg-primary/10 px-4 py-2 flex-row items-center justify-center border-b border-primary/20">
-          <ActivityIndicator
-            size="small"
-            color={colors.primary}
-            style={{ marginRight: 8 }}
-          />
-          <Txt
-            variant="sm"
-            weight="medium"
-            className="text-primary"
-            t="chat.loadingModelBanner"
-          >
-            Loading AI Model into memory...
-          </Txt>
-        </View>
+        <>
+          {modelLoadError ? (
+            <View
+              className="px-4 py-2.5 flex-row items-center justify-between border-b"
+              style={{
+                backgroundColor:
+                  modelLoadErrorType === "memory"
+                    ? `${colors.warning}1A`
+                    : `${colors.error}1A`,
+                borderBottomColor:
+                  modelLoadErrorType === "memory"
+                    ? `${colors.warning}40`
+                    : `${colors.error}40`,
+              }}
+            >
+              <View className="flex-row items-center flex-1 pr-3">
+                <Ionicons
+                  name={
+                    modelLoadErrorType === "memory"
+                      ? "warning-outline"
+                      : "alert-circle-outline"
+                  }
+                  size={18}
+                  color={
+                    modelLoadErrorType === "memory"
+                      ? colors.warning
+                      : colors.error
+                  }
+                  style={{ marginRight: 8 }}
+                />
+                <Txt
+                  variant="xs"
+                  weight="semibold"
+                  className="flex-1 leading-4"
+                  style={{
+                    color:
+                      modelLoadErrorType === "memory"
+                        ? colors.warning
+                        : colors.error,
+                  }}
+                >
+                  {modelLoadErrorType === "memory"
+                    ? translate("chat.memoryErrorBanner")
+                    : translate("chat.loadErrorBanner")}
+                </Txt>
+              </View>
+              <TouchableOpacity
+                onPress={() => void ensureActiveModelLoaded()}
+                disabled={isModelLoading}
+                className="px-3 py-1.5 rounded-full"
+                style={{
+                  backgroundColor:
+                    modelLoadErrorType === "memory"
+                      ? colors.warning
+                      : colors.error,
+                }}
+                activeOpacity={0.8}
+              >
+                <Txt
+                  variant="xxs"
+                  weight="bold"
+                  style={{
+                    color:
+                      modelLoadErrorType === "memory"
+                        ? colors.warningContent
+                        : colors.errorContent,
+                  }}
+                  t="chat.tryAgain"
+                >
+                  Try Again
+                </Txt>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <View className="bg-primary/10 px-4 py-2 flex-row items-center justify-center border-b border-primary/20">
+              <ActivityIndicator
+                size="small"
+                color={colors.primary}
+                style={{ marginRight: 8 }}
+              />
+              <Txt
+                variant="sm"
+                weight="medium"
+                className="text-primary"
+                t="chat.loadingModelBanner"
+              >
+                Loading AI Model into memory...
+              </Txt>
+            </View>
+          )}
+        </>
       )}
       <KeyboardAvoidingView
         className="flex-1"
@@ -744,6 +933,30 @@ export default function ChatScreen() {
                   t="chat.selectModelCta"
                 >
                   Select a Model
+                </Txt>
+              </TouchableOpacity>
+            )}
+
+            {canChat && !profile.useWebSearch && (
+              <TouchableOpacity
+                className="bg-base-200 border border-base-300 px-5 py-3 rounded-full flex-row items-center mt-2 shadow-sm"
+                onPress={() => {
+                  updateProfile({ useWebSearch: true });
+                  toast.success(translate("chat.webSearchEnabledToast"));
+                }}
+              >
+                <Ionicons
+                  name="globe-outline"
+                  size={18}
+                  color={colors.primary}
+                  style={{ marginRight: 8 }}
+                />
+                <Txt
+                  weight="semibold"
+                  style={{ color: colors.baseContent }}
+                  t="chat.enableRagCta"
+                >
+                  Enable RAG Web Search
                 </Txt>
               </TouchableOpacity>
             )}
@@ -875,10 +1088,7 @@ export default function ChatScreen() {
         )}
 
         {/* Simple Floating Input Capsule (File + Input + Mic + Send) */}
-        <View
-          className="px-3 pt-2 bg-base-100"
-          style={{ paddingBottom:12 }}
-        >
+        <View className="px-3 pt-2 bg-base-100" style={{ paddingBottom: 12 }}>
           <View className="flex-row items-end bg-base-200 rounded-[28px] px-2.5 py-1.5 min-h-[52px] max-h-[120px] border border-base-300">
             {/* File Upload Icon */}
             <TouchableOpacity

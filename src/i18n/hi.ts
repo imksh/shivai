@@ -49,6 +49,10 @@ export const hi = {
   },
   chat: {
     loadingModelBanner: "AI मॉडल मेमोरी में लोड हो रहा है...",
+    memoryErrorBanner:
+      "मॉडल लोड करने के लिए पर्याप्त मुफ्त RAM नहीं है। बैकग्राउंड ऐप्स बंद करें और पुनः प्रयास करें।",
+    loadErrorBanner: "AI मॉडल मेमोरी में लोड करने में विफल रहा।",
+    tryAgain: "पुनः प्रयास करें",
     privacyBadge: "गोपनीयता सर्वोपरि",
     cloudBadge: "क्लाउड AI • {{provider}}",
     localAssistantTitle: "{{aiName}} लोकल असिस्टेंट",
@@ -56,6 +60,8 @@ export const hi = {
     offlineSubtitle: "100% गोपनीय और ऑफ़लाइन AI",
     cloudSubtitle: "{{provider}} ({{model}}) द्वारा संचालित",
     selectModelCta: "मॉडल चुनें",
+    enableRagCta: "RAG वेब खोज सक्षम करें",
+    webSearchEnabledToast: "RAG वेब खोज सक्षम की गई",
     inputPlaceholderDisabled: "पहले मॉडल चुनें या क्लाउड API कुंजी जोड़ें",
     inputPlaceholder: "{{aiName}} को संदेश लिखें",
     personalitiesTitle: "AI व्यक्तित्व",
@@ -102,14 +108,27 @@ export const hi = {
     searchPlaceholder: "नाम या RAM के अनुसार मॉडल खोजें...",
     filterAll: "सभी ({{count}})",
     filterDownloaded: "डाउनलोड ({{count}})",
+    filterRecommended: "तेज़ चयन",
+    filterGoogle: "Google ऑन-डिवाइस",
+    filterChat: "दैनिक चैट",
+    filterCoding: "कोडिंग और गणित",
+    filterCompact: "कॉम्पैक्ट (MB)",
     filterLightweight: "हल्के (MB)",
     filterCapable: "क्षमतावान (GB)",
     emptyTitle: "कोई मॉडल नहीं मिला",
-    emptyDesc: "कोई अन्य फ़िल्टर आज़माएं या HuggingFace से कस्टम GGUF लिंक जोड़ें।",
+    emptyDesc: "कोई अन्य फ़िल्टर आज़माएं या HuggingFace से कस्टम GGUF/LiteRT लिंक जोड़ें।",
     showAll: "सभी मॉडल दिखाएं",
     badgeActive: "सक्रिय",
     badgeDownloaded: "डाउनलोड किया गया",
-    downloading: "GGUF डाउनलोड हो रहा है...",
+    engineLiteRt: "Google LiteRT",
+    engineGguf: "GGUF",
+    badgeVision: "फ़ोटो समझता है",
+    downloading: "मॉडल डाउनलोड हो रहा है...",
+    cancelDownload: "रद्द करें",
+    downloadCancelled: "मॉडल डाउनलोड रद्द किया गया",
+    confirmCancelTitle: "डाउनलोड रद्द करें",
+    confirmCancelMsg:
+      "क्या आप {{name}} का डाउनलोड रोकना चाहते हैं? अब तक डाउनलोड हुआ डेटा हटा दिया जाएगा।",
     loadingModel: "मॉडल लोड हो रहा है...",
     setActive: "सक्रिय करें",
     download: "डाउनलोड करें",
@@ -120,7 +139,7 @@ export const hi = {
     titlePlaceholder: "उदा. मेरा कस्टम मॉडल",
     descLabel: "विवरण (वैकल्पिक)",
     descPlaceholder: "उदा. कोडिंग के लिए फ़ाइन-ट्यून किया गया मॉडल",
-    urlLabel: "डाउनलोड लिंक (GGUF URL)",
+    urlLabel: "डाउनलोड लिंक (GGUF / LiteRT URL)",
     urlPlaceholder: "https://huggingface.co/...",
     waitOperation: "कृपया वर्तमान कार्य पूरा होने तक प्रतीक्षा करें।",
     unloadingForDownload:
@@ -144,6 +163,22 @@ export const hi = {
     unload: "अनलोड करें",
     unloadedToast: "मॉडल मेमोरी से अनलोड हो गया",
     descriptions: {
+      "lfm2.5-1.2b-instruct":
+        "अति-तेज़ मोबाइल चैट और कम RAM उपयोग के लिए बनाया गया Liquid AI हाइब्रिड मॉडल (4GB+ RAM)।",
+      "gemma-4-e2b-litert":
+        "GPU/NPU त्वरण और नेटिव फ़ोटो समझ के साथ Google का ऑन-डिवाइस रनटाइम (6GB+ RAM)।",
+      "gemma-3-1b-it":
+        "त्वरित ऑफ़लाइन उत्तरों और दैनिक कार्यों के लिए कॉम्पैक्ट Google Gemma 3 मॉडल (4GB+ RAM)।",
+      "bonsai-2-4b-q2":
+        "तेज़ बैंडविड्थ और बेहतर गुणवत्ता के लिए 1.21 GB डाउनलोड में अल्ट्रा-कॉम्पैक्ट 4B-स्तरीय उत्तर (6GB+ RAM)।",
+      "qwen2.5-1.5b-instruct":
+        "तेज़ मोबाइल गति और मजबूत सामान्य ज्ञान व कोडिंग के बीच बेहतरीन संतुलन वाला 1.5B मॉडल (4GB+ RAM)।",
+      "llama-3.2-1b-instruct":
+        "तेज़ मोबाइल चैट और सारांश के लिए ट्यून किया गया हल्का बहुभाषी Meta Llama मॉडल (4GB+ RAM)।",
+      "gemma-4-e2b-gguf":
+        "llama.rn OpenCL/CPU इन्फ़रेंस के लिए मानक GGUF प्रारूप में Google Gemma 4 E2B (8GB+ RAM)।",
+      "phi-4-mini-instruct":
+        "गणित, कोडिंग और चरण-दर-चरण तर्क के लिए Microsoft Phi-4 Mini (6GB+ RAM)।",
       "smollm2-135m-instruct":
         "बुनियादी कार्यों के लिए अत्यंत हल्का और तेज़ मॉडल। एंट्री-लेवल और पुराने फ़ोन (2GB+ RAM) के लिए उपयुक्त।",
       "smollm2-360m-instruct":
@@ -466,5 +501,47 @@ export const hi = {
     suggestedTopics: "सुझावित",
     recentSearches: "हाल की खोजें",
     clearHistory: "साफ़ करें",
+  },
+  notifications: {
+    settingTitle: "सूचनाएं सक्षम करें",
+    settingDesc: "बैकग्राउंड में उत्तर पूरा होने पर सूचना प्राप्त करें",
+    channelName: "AI उत्तर",
+    replyReadyTitle: "{{aiName}} ने उत्तर दिया",
+    replyReadyBody: "पूर्ण उत्तर देखने के लिए टैप करें।",
+    replyFailedTitle: "{{aiName}} में त्रुटि आई",
+    enabledToast: "बैकग्राउंड सूचनाएं सक्षम की गईं",
+    disabledToast: "बैकग्राउंड सूचनाएं अक्षम की गईं",
+    permissionDenied: "सूचना अनुमति अस्वीकार की गई। कृपया डिवाइस सेटिंग्स में सक्षम करें।",
+  },
+  location: {
+    settingTitle: "लोकेशन संदर्भ (AI और खोज)",
+    settingDesc:
+      "आस-पास के स्थानों, मौसम और स्थानीय खबरों के लिए अनुमानित शहर/क्षेत्र साझा करें",
+    sourceTitle: "लोकेशन स्रोत",
+    modeAutoShort: "ऑटो",
+    modeManualShort: "मैनुअल",
+    autoModeLabel: "अनुमानित डिवाइस लोकेशन",
+    manualNotSet: "अपना शहर या क्षेत्र दर्ज करने के लिए टैप करें",
+    drawerTitle: "लोकेशन स्रोत",
+    drawerSubtitle:
+      "केवल आस-पास के स्थानों या स्थानीय जानकारी पूछने पर उपयोग किया जाता है",
+    autoOptionTitle: "अनुमानित डिवाइस लोकेशन",
+    autoOptionDesc:
+      "सटीक GPS के बिना मोटे नेटवर्क/शहर स्तर की सटीकता (~1–3 किमी) उपयोग करता है",
+    manualOptionTitle: "मैनुअल शहर / क्षेत्र",
+    manualOptionDesc: "बिना OS अनुमति के कोई भी शहर या क्षेत्र दर्ज करें",
+    currentDetected: "वर्तमान क्षेत्र: {{label}}",
+    notDetectedYet: "अभी कोई लोकेशन नहीं मिली। पता लगाने के लिए नीचे टैप करें।",
+    refreshBtn: "अनुमानित लोकेशन रीफ़्रेश करें",
+    refreshing: "लोकेशन पता लगाई जा रही है...",
+    manualInputLabel: "शहर, क्षेत्र या मोहल्ला",
+    manualInputPlaceholder: "उदा. सेक्टर 62, नोएडा या जयपुर",
+    saveManualBtn: "लोकेशन सहेजें",
+    manualEmptyError: "कृपया पहले शहर या क्षेत्र दर्ज करें।",
+    enabledToast: "लोकेशन संदर्भ सक्षम किया गया",
+    disabledToast: "लोकेशन संदर्भ अक्षम किया गया",
+    updatedToast: "लोकेशन अपडेट की गई: {{label}}",
+    permissionDeniedFallback:
+      "अनुमानित लोकेशन अनुमति अस्वीकार की गई। आप मैनुअल रूप से शहर दर्ज कर सकते हैं।",
   },
 } as const;

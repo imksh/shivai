@@ -12,11 +12,18 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useFonts } from "expo-font";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
+import * as Notifications from "expo-notifications";
 
 import { SafeAreaView } from "react-native-safe-area-context";
 import BiometricLock from "../components/common/BiometricLock";
 import ThemedToast from "../components/common/AppToast";
+import {
+  configureNotificationHandler,
+  initializeNotifications,
+} from "../services/notification.service";
+import { useChatStore } from "../store/useChatStore";
 
+configureNotificationHandler();
 SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
@@ -59,6 +66,26 @@ export default function RootLayout() {
   useEffect(() => {
     void i18n.changeLanguage(language);
   }, [language]);
+
+  useEffect(() => {
+    void initializeNotifications();
+
+    const sub = Notifications.addNotificationResponseReceivedListener(
+      (response) => {
+        const sessionId = response.notification.request.content.data
+          ?.sessionId as string | undefined;
+        if (sessionId) {
+          useChatStore.getState().switchSession(sessionId);
+          router.replace("/(drawer)");
+        }
+      },
+    );
+
+    return () => {
+      sub.remove();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Route to (drawer) on app load
   useEffect(() => {

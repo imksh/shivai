@@ -30,11 +30,12 @@
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.WRITE_EXTERNAL_STORAGE",
         "android.permission.USE_BIOMETRIC",
-        "android.permission.USE_FINGERPRINT"
+        "android.permission.USE_FINGERPRINT",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.ACCESS_COARSE_LOCATION"
       ],
       "blockedPermissions": [
         "android.permission.ACCESS_FINE_LOCATION",
-        "android.permission.ACCESS_COARSE_LOCATION",
         "android.permission.ACCESS_BACKGROUND_LOCATION"
       ]
     },
@@ -65,6 +66,7 @@
             "Microphone",
             "Notifications",
             "PhotoLibrary",
+            "LocationWhenInUse",
             "Contacts",
             "Calendars",
             "BluetoothPeripheral"
@@ -81,16 +83,34 @@
       "expo-image",
       "expo-sqlite",
       "expo-web-browser",
+      "expo-notifications",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Allow ShivAi to use your approximate location for nearby search results.",
+          "isAndroidBackgroundLocationEnabled": false,
+          "isAndroidForegroundServiceEnabled": false
+        }
+      ],
+      [
+        "llama.rn",
+        {
+          "enableOpenCLAndHexagon": true,
+          "forceCxx20": true
+        }
+      ],
       [
         "expo-build-properties",
         {
           "android": {
+            "minSdkVersion": 26,
             "enableMinifyInReleaseBuilds": true,
             "enableShrinkResourcesInReleaseBuilds": true,
-            "extraProguardRules": "-keep class com.rnllama.** { *; }\n-keep class com.rnmlkit.** { *; }\n-keep class com.google.mlkit.** { *; }\n-keep class expo.modules.** { *; }"
+            "extraProguardRules": "-keep class com.rnllama.** { *; }\n-keep class com.rnmlkit.** { *; }\n-keep class com.google.mlkit.** { *; }\n-keep class expo.modules.** { *; }\n-keep class com.margelo.nitro.** { *; }"
           }
         }
-      ]
+      ],
+      "react-native-litert-lm"
     ],
     "experiments": {
       "typedRoutes": true,

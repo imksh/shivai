@@ -49,6 +49,10 @@ export const en = {
   },
   chat: {
     loadingModelBanner: "Loading AI Model into memory...",
+    memoryErrorBanner:
+      "Not enough free RAM to load model. Clear background apps and try again.",
+    loadErrorBanner: "Failed to load AI model into memory.",
+    tryAgain: "Try Again",
     privacyBadge: "Privacy Matters",
     cloudBadge: "Cloud AI • {{provider}}",
     localAssistantTitle: "{{aiName}} Local Assistant",
@@ -56,6 +60,8 @@ export const en = {
     offlineSubtitle: "100% Privacy-First & Offline AI",
     cloudSubtitle: "Powered by {{provider}} ({{model}})",
     selectModelCta: "Select a Model",
+    enableRagCta: "Enable RAG Web Search",
+    webSearchEnabledToast: "RAG Web Search enabled",
     inputPlaceholderDisabled: "Select a model or add Cloud API key",
     inputPlaceholder: "Reply to {{aiName}}",
     personalitiesTitle: "AI Personalities",
@@ -105,14 +111,28 @@ export const en = {
     searchPlaceholder: "Search models by name or RAM...",
     filterAll: "All ({{count}})",
     filterDownloaded: "Downloaded ({{count}})",
+    filterRecommended: "Fast Picks",
+    filterGoogle: "Google On-Device",
+    filterChat: "Everyday Chat",
+    filterCoding: "Coding & Math",
+    filterCompact: "Compact (MB)",
     filterLightweight: "Lightweight (MB)",
     filterCapable: "Capable (GB)",
     emptyTitle: "No models found",
-    emptyDesc: "Try another filter or add a custom GGUF URL from HuggingFace.",
+    emptyDesc:
+      "Try another filter or add a custom GGUF/LiteRT URL from HuggingFace.",
     showAll: "Show All Models",
     badgeActive: "ACTIVE",
     badgeDownloaded: "DOWNLOADED",
-    downloading: "Downloading GGUF...",
+    engineLiteRt: "Google LiteRT",
+    engineGguf: "GGUF",
+    badgeVision: "Understands Photos",
+    downloading: "Downloading model...",
+    cancelDownload: "Cancel",
+    downloadCancelled: "Model download cancelled",
+    confirmCancelTitle: "Cancel Download",
+    confirmCancelMsg:
+      "Stop downloading {{name}}? Any downloaded progress will be removed.",
     loadingModel: "Loading Model...",
     setActive: "Set Active",
     download: "Download",
@@ -123,7 +143,7 @@ export const en = {
     titlePlaceholder: "e.g. My Custom Model",
     descLabel: "Description (Optional)",
     descPlaceholder: "e.g. A fine-tuned version for coding",
-    urlLabel: "Download Link (GGUF URL)",
+    urlLabel: "Download Link (GGUF / LiteRT URL)",
     urlPlaceholder: "https://huggingface.co/...",
     waitOperation: "Please wait for the current operation to finish.",
     unloadingForDownload:
@@ -149,6 +169,22 @@ export const en = {
     unload: "Unload",
     unloadedToast: "Model unloaded from memory",
     descriptions: {
+      "lfm2.5-1.2b-instruct":
+        "Liquid AI hybrid architecture built for ultra-fast mobile chat and low RAM usage (4GB+ RAM).",
+      "gemma-4-e2b-litert":
+        "Google's on-device runtime with GPU/NPU acceleration and native photo understanding (6GB+ RAM).",
+      "gemma-3-1b-it":
+        "Compact Google Gemma 3 model for quick offline answers and everyday tasks (4GB+ RAM).",
+      "bonsai-2-4b-q2":
+        "Ultra-compact 4B-class responses in a 1.21 GB download for higher quality with fast bandwidth (6GB+ RAM).",
+      "qwen2.5-1.5b-instruct":
+        "Sweet-spot 1.5B model balancing quick mobile speed with strong general knowledge and coding (4GB+ RAM).",
+      "llama-3.2-1b-instruct":
+        "Lightweight multilingual Meta Llama model tuned for fast mobile chat and summaries (4GB+ RAM).",
+      "gemma-4-e2b-gguf":
+        "Google Gemma 4 E2B in standard GGUF format for llama.rn OpenCL/CPU inference (8GB+ RAM).",
+      "phi-4-mini-instruct":
+        "Microsoft Phi-4 Mini for math, coding, and step-by-step reasoning (6GB+ RAM).",
       "smollm2-135m-instruct":
         "Extremely lightweight and fast model for basic tasks. Suitable for entry-level and older phones (2GB+ RAM).",
       "smollm2-360m-instruct":
@@ -477,5 +513,47 @@ export const en = {
     suggestedTopics: "Suggested",
     recentSearches: "Recent Searches",
     clearHistory: "Clear",
+  },
+  notifications: {
+    settingTitle: "Enable Notifications",
+    settingDesc: "Notify when a background response finishes generating",
+    channelName: "AI Responses",
+    replyReadyTitle: "{{aiName}} replied",
+    replyReadyBody: "Tap to view the completed response.",
+    replyFailedTitle: "{{aiName}} hit an error",
+    enabledToast: "Background notifications enabled",
+    disabledToast: "Background notifications disabled",
+    permissionDenied:
+      "Notification permission denied. Please enable it in device Settings.",
+  },
+  location: {
+    settingTitle: "Location Context (AI & Search)",
+    settingDesc:
+      "Share approximate city/area for nearby places, weather, and local news",
+    sourceTitle: "Location Source",
+    modeAutoShort: "Auto",
+    modeManualShort: "Manual",
+    autoModeLabel: "Approximate device location",
+    manualNotSet: "Tap to enter your city or area",
+    drawerTitle: "Location Source",
+    drawerSubtitle: "Used only when asking about nearby places or local info",
+    autoOptionTitle: "Approximate Device Location",
+    autoOptionDesc:
+      "Uses coarse network/city accuracy (~1–3 km) without exact GPS",
+    manualOptionTitle: "Manual City / Area",
+    manualOptionDesc: "Enter any city or neighborhood without OS permissions",
+    currentDetected: "Current area: {{label}}",
+    notDetectedYet: "No location detected yet. Tap below to detect.",
+    refreshBtn: "Refresh Approximate Location",
+    refreshing: "Detecting location...",
+    manualInputLabel: "City, Area, or Locality",
+    manualInputPlaceholder: "e.g. Sector 62, Noida or Bengaluru",
+    saveManualBtn: "Save Location",
+    manualEmptyError: "Please enter a city or area first.",
+    enabledToast: "Location context enabled",
+    disabledToast: "Location context disabled",
+    updatedToast: "Location updated: {{label}}",
+    permissionDeniedFallback:
+      "Approximate location permission denied. You can enter a city manually.",
   },
 } as const;

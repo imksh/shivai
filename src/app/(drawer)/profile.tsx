@@ -1,5 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
-import { View, TouchableOpacity, TextInput, Linking } from "react-native";
+import {
+  View,
+  TouchableOpacity,
+  TextInput,
+  Linking,
+  AppState,
+} from "react-native";
 import { useIsFocused } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { useColorScheme } from "nativewind";
@@ -33,11 +39,13 @@ import {
   useCloudAiStore,
 } from "../../store/useCloudAiStore";
 import { CLOUD_PROVIDER_META } from "../../services/cloudAi.service";
+import { aiService } from "../../services/ai.service";
 import CloudAiKeyModal from "../../components/settings/CloudAiKeyModal";
 import AiKeyGuideModal from "../../components/settings/AiKeyGuideModal";
 import AppLogsModal from "../../components/settings/AppLogsModal";
 import Drawer from "../../components/ui/Drawer";
 import Button from "../../components/ui/buttons/Button";
+import Input from "../../components/ui/inputs/Input";
 import { useLogStore } from "../../store/useLogStore";
 import { useLanguageStore } from "../../store/useLanguageStore";
 import {
@@ -48,6 +56,15 @@ import {
   authenticateAsync,
   isBiometricSupported,
 } from "../../services/biometric.service";
+import {
+  getNotificationPermissionGranted,
+  requestNotificationPermission,
+} from "../../services/notification.service";
+import {
+  getEffectiveLocation,
+  getLocationPermissionGranted,
+  requestLocationPermission,
+} from "../../services/location.service";
 import { SUPPORTED_LANGUAGES, translate } from "../../i18n";
 import { toast } from "../../utils/toast";
 import ConfirmationToast from "../../components/common/ConfirmationToast";
@@ -98,6 +115,15 @@ const Profile = () => {
     useState(false);
   const [isSpeedDrawerOpen, setIsSpeedDrawerOpen] = useState(false);
   const [isTogglingLock, setIsTogglingLock] = useState(false);
+  const [osNotificationsGranted, setOsNotificationsGranted] = useState(true);
+  const [isTogglingNotifications, setIsTogglingNotifications] = useState(false);
+  const [osLocationGranted, setOsLocationGranted] = useState(false);
+  const [isTogglingLocation, setIsTogglingLocation] = useState(false);
+  const [isLocationDrawerOpen, setIsLocationDrawerOpen] = useState(false);
+  const [isRefreshingLocation, setIsRefreshingLocation] = useState(false);
+  const [manualLocationDraft, setManualLocationDraft] = useState(
+    profile.manualLocation || "",
+  );
   const [guideProvider, setGuideProvider] =
     useState<CloudAiProvider>(activeProvider);
   const logCount = useLogStore((s) =>
@@ -126,6 +152,144 @@ const Profile = () => {
     if (mode === "fast") return translate("profile.speedFast");
     if (mode === "quality") return translate("profile.speedQuality");
     return translate("profile.speedBalanced");
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    const syncPermission = () => {
+      void getNotificationPermissionGranted().then((granted) => {
+        if (!cancelled) {
+          setOsNotificationsGranted(granted);
+        }
+      });
+      void getLocationPermissionGranted().then((granted) => {
+        if (!cancelled) {
+          setOsLocationGranted(granted);
+        }
+      });
+    };
+    if (isFocused) {
+      syncPermission();
+    }
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") {
+        syncPermission();
+      }
+    });
+    return () => {
+      cancelled = true;
+      sub.remove();
+    };
+  }, [isFocused]);
+
+  const handleToggleNotifications = async (nextEnabled: boolean) => {
+    if (isTogglingNotifications) return;
+    if (!nextEnabled) {
+      updateProfile({ notificationsEnabled: false });
+      toast.info(translate("notifications.disabledToast"));
+      return;
+    }
+    setIsTogglingNotifications(true);
+    try {
+      const granted = await requestNotificationPermission();
+      setOsNotificationsGranted(granted);
+      if (granted) {
+        updateProfile({ notificationsEnabled: true });
+        toast.success(translate("notifications.enabledToast"));
+      } else {
+        updateProfile({ notificationsEnabled: false });
+        toast.error(translate("notifications.permissionDenied"));
+        void Linking.openSettings().catch(() => {});
+      }
+    } finally {
+      setIsTogglingNotifications(false);
+    }
+  };
+
+  const handleToggleLocation = async (nextEnabled: boolean) => {
+    if (isTogglingLocation) return;
+    if (!nextEnabled) {
+      updateProfile({ locationEnabled: false });
+      toast.info(translate("location.disabledToast"));
+      return;
+    }
+
+    if (profile.locationMode === "manual") {
+      updateProfile({ locationEnabled: true });
+      if (!profile.manualLocation.trim()) {
+        setManualLocationDraft("");
+        setIsLocationDrawerOpen(true);
+      } else {
+        toast.success(translate("location.enabledToast"));
+      }
+      return;
+    }
+
+    setIsTogglingLocation(true);
+    try {
+      const granted = await requestLocationPermission();
+      setOsLocationGranted(granted);
+      if (granted) {
+        updateProfile({ locationEnabled: true });
+        await getEffectiveLocation({ forceRefresh: true });
+        toast.success(translate("location.enabledToast"));
+      } else {
+        updateProfile({ locationEnabled: true, locationMode: "manual" });
+        setManualLocationDraft(profile.manualLocation || "");
+        setIsLocationDrawerOpen(true);
+        toast.info(translate("location.permissionDeniedFallback"));
+      }
+    } finally {
+      setIsTogglingLocation(false);
+    }
+  };
+
+  const handleRefreshAutoLocation = async () => {
+    if (isRefreshingLocation) return;
+    setIsRefreshingLocation(true);
+    try {
+      const granted = await requestLocationPermission();
+      setOsLocationGranted(granted);
+      if (!granted) {
+        toast.error(translate("location.permissionDeniedFallback"));
+        void Linking.openSettings().catch(() => {});
+        return;
+      }
+      const loc = await getEffectiveLocation({
+        forceRefresh: true,
+        requestPermission: true,
+      });
+      if (loc?.label) {
+        toast.success(translate("location.updatedToast", { label: loc.label }));
+      }
+    } finally {
+      setIsRefreshingLocation(false);
+    }
+  };
+
+  const handleSaveManualLocation = async () => {
+    const trimmed = manualLocationDraft.trim();
+    if (!trimmed) {
+      toast.error(translate("location.manualEmptyError"));
+      return;
+    }
+    setIsRefreshingLocation(true);
+    try {
+      updateProfile({
+        locationEnabled: true,
+        locationMode: "manual",
+        manualLocation: trimmed,
+      });
+      const resolved = await getEffectiveLocation({ forceRefresh: true });
+      setIsLocationDrawerOpen(false);
+      toast.success(
+        translate("location.updatedToast", {
+          label: resolved?.label || trimmed,
+        }),
+      );
+    } finally {
+      setIsRefreshingLocation(false);
+    }
   };
 
   const handleToggleAppLock = async (nextEnabled: boolean) => {
@@ -347,6 +511,100 @@ const Profile = () => {
               </View>
             }
           />
+          <SettingDivider />
+          <SettingRow
+            icon="notifications-outline"
+            iconColor={colors.primary}
+            iconBg={`${colors.primary}18`}
+            label={translate("notifications.settingTitle")}
+            subtitle={translate("notifications.settingDesc")}
+            disabled={isTogglingNotifications}
+            onPress={() =>
+              void handleToggleNotifications(
+                !(
+                  (profile.notificationsEnabled ?? true) &&
+                  osNotificationsGranted
+                ),
+              )
+            }
+            rightElement={
+              <Switch
+                checked={
+                  (profile.notificationsEnabled ?? true) &&
+                  osNotificationsGranted
+                }
+                onChange={(next) => void handleToggleNotifications(next)}
+              />
+            }
+          />
+          <SettingDivider />
+          <SettingRow
+            icon="location-outline"
+            iconColor={colors.primary}
+            iconBg={`${colors.primary}18`}
+            label={translate("location.settingTitle")}
+            subtitle={translate("location.settingDesc")}
+            disabled={isTogglingLocation}
+            onPress={() =>
+              void handleToggleLocation(
+                !(
+                  profile.locationEnabled &&
+                  (profile.locationMode === "manual" || osLocationGranted)
+                ),
+              )
+            }
+            rightElement={
+              <Switch
+                checked={
+                  profile.locationEnabled &&
+                  (profile.locationMode === "manual" || osLocationGranted)
+                }
+                onChange={(next) => void handleToggleLocation(next)}
+              />
+            }
+          />
+          {profile.locationEnabled && (
+            <>
+              <SettingDivider />
+              <SettingRow
+                icon="navigate-outline"
+                iconColor={colors.primary}
+                iconBg={`${colors.primary}18`}
+                label={translate("location.sourceTitle")}
+                subtitle={
+                  profile.locationMode === "manual"
+                    ? profile.manualLocation ||
+                      translate("location.manualNotSet")
+                    : profile.cachedLocation?.label ||
+                      translate("location.autoModeLabel")
+                }
+                onPress={() => {
+                  setManualLocationDraft(profile.manualLocation || "");
+                  setIsLocationDrawerOpen(true);
+                }}
+                rightElement={
+                  <View className="flex-row items-center gap-1.5">
+                    <Badge
+                      size="sm"
+                      variant="primary"
+                      soft
+                      label={
+                        profile.locationMode === "manual"
+                          ? translate("location.modeManualShort")
+                          : translate("location.modeAutoShort")
+                      }
+                    />
+                    <Ionicons
+                      name="chevron-forward"
+                      size={16}
+                      color={colors.baseContent}
+                      style={{ opacity: 0.3 }}
+                    />
+                  </View>
+                }
+              />
+            </>
+          )}
           <SettingDivider />
           <SettingRow
             icon="lock-closed-outline"
@@ -609,7 +867,14 @@ const Profile = () => {
                   ? translate("profile.aiEngineCloud", {
                       provider: activeCloudMeta.name,
                     })
-                  : translate("profile.aiEngineLocal")}
+                  : (() => {
+                      const info = aiService.getRuntimeInfo();
+                      if (!info.engine)
+                        return translate("profile.aiEngineLocal");
+                      return info.lastTps
+                        ? `${info.backendLabel} • ${info.lastTps} tok/s`
+                        : info.backendLabel;
+                    })()}
               </Txt>
             }
           />
@@ -669,6 +934,100 @@ const Profile = () => {
                               count: errorLogCount,
                             })
                           : `${logCount}`
+                      }
+                    />
+                    <Ionicons
+                      name="chevron-forward"
+                      size={16}
+                      color={colors.baseContent}
+                      style={{ opacity: 0.3 }}
+                    />
+                  </View>
+                }
+              />
+            </>
+          )}
+          <SettingDivider />
+          <SettingRow
+            icon="notifications-outline"
+            iconColor={colors.primary}
+            iconBg={`${colors.primary}18`}
+            label={translate("notifications.settingTitle")}
+            subtitle={translate("notifications.settingDesc")}
+            disabled={isTogglingNotifications}
+            onPress={() =>
+              void handleToggleNotifications(
+                !(
+                  (profile.notificationsEnabled ?? true) &&
+                  osNotificationsGranted
+                ),
+              )
+            }
+            rightElement={
+              <Switch
+                checked={
+                  (profile.notificationsEnabled ?? true) &&
+                  osNotificationsGranted
+                }
+                onChange={(next) => void handleToggleNotifications(next)}
+              />
+            }
+          />
+          <SettingDivider />
+          <SettingRow
+            icon="location-outline"
+            iconColor={colors.primary}
+            iconBg={`${colors.primary}18`}
+            label={translate("location.settingTitle")}
+            subtitle={translate("location.settingDesc")}
+            disabled={isTogglingLocation}
+            onPress={() =>
+              void handleToggleLocation(
+                !(
+                  profile.locationEnabled &&
+                  (profile.locationMode === "manual" || osLocationGranted)
+                ),
+              )
+            }
+            rightElement={
+              <Switch
+                checked={
+                  profile.locationEnabled &&
+                  (profile.locationMode === "manual" || osLocationGranted)
+                }
+                onChange={(next) => void handleToggleLocation(next)}
+              />
+            }
+          />
+          {profile.locationEnabled && (
+            <>
+              <SettingDivider />
+              <SettingRow
+                icon="navigate-outline"
+                iconColor={colors.primary}
+                iconBg={`${colors.primary}18`}
+                label={translate("location.sourceTitle")}
+                subtitle={
+                  profile.locationMode === "manual"
+                    ? profile.manualLocation ||
+                      translate("location.manualNotSet")
+                    : profile.cachedLocation?.label ||
+                      translate("location.autoModeLabel")
+                }
+                onPress={() => {
+                  setManualLocationDraft(profile.manualLocation || "");
+                  setIsLocationDrawerOpen(true);
+                }}
+                rightElement={
+                  <View className="flex-row items-center gap-1.5">
+                    <Badge
+                      size="sm"
+                      variant="primary"
+                      soft
+                      label={
+                        profile.locationMode === "manual"
+                          ? translate("location.modeManualShort")
+                          : translate("location.modeAutoShort")
                       }
                     />
                     <Ionicons
@@ -1023,6 +1382,145 @@ const Profile = () => {
               </TouchableOpacity>
             );
           })}
+        </View>
+      </Drawer>
+
+      <Drawer
+        isOpen={isLocationDrawerOpen}
+        onClose={() => setIsLocationDrawerOpen(false)}
+        heightPercent={0.62}
+        title={translate("location.drawerTitle")}
+        subtitle={translate("location.drawerSubtitle")}
+        titlePosition="left"
+        paddingHorizontal="px-5"
+        scrollContainer
+        footer={
+          <Button
+            label={translate("common.close")}
+            variant="ghost"
+            isFullWidth
+            onPress={() => setIsLocationDrawerOpen(false)}
+          />
+        }
+      >
+        <View className="gap-3 pt-1 pb-4">
+          <TouchableOpacity
+            onPress={() => {
+              updateProfile({ locationEnabled: true, locationMode: "auto" });
+              void handleRefreshAutoLocation();
+            }}
+            className={`flex-row items-center justify-between p-4 rounded-2xl border ${
+              profile.locationMode === "auto"
+                ? "bg-primary/15 border-primary"
+                : "bg-base-200 border-base-300"
+            }`}
+          >
+            <View className="flex-1 pr-3">
+              <Txt
+                variant="md"
+                weight="bold"
+                style={{
+                  color:
+                    profile.locationMode === "auto"
+                      ? colors.primary
+                      : colors.baseContent,
+                }}
+              >
+                {translate("location.autoOptionTitle")}
+              </Txt>
+              <Txt variant="xs" className="text-secondary mt-0.5 leading-4">
+                {translate("location.autoOptionDesc")}
+              </Txt>
+            </View>
+            {profile.locationMode === "auto" && (
+              <Ionicons
+                name="checkmark-circle"
+                size={22}
+                color={colors.primary}
+              />
+            )}
+          </TouchableOpacity>
+
+          {profile.locationMode === "auto" && (
+            <View className="bg-base-200 border border-base-300 rounded-2xl p-3.5 gap-2.5">
+              <Txt variant="xs" className="text-secondary">
+                {profile.cachedLocation?.source === "auto" &&
+                profile.cachedLocation?.label
+                  ? translate("location.currentDetected", {
+                      label: profile.cachedLocation.label,
+                    })
+                  : translate("location.notDetectedYet")}
+              </Txt>
+              <Button
+                label={
+                  isRefreshingLocation
+                    ? translate("location.refreshing")
+                    : translate("location.refreshBtn")
+                }
+                variant="outline"
+                size="sm"
+                leftIcon="refresh-outline"
+                isLoading={isRefreshingLocation}
+                disabled={isRefreshingLocation}
+                onPress={() => void handleRefreshAutoLocation()}
+              />
+            </View>
+          )}
+
+          <TouchableOpacity
+            onPress={() =>
+              updateProfile({ locationEnabled: true, locationMode: "manual" })
+            }
+            className={`flex-row items-center justify-between p-4 rounded-2xl border ${
+              profile.locationMode === "manual"
+                ? "bg-primary/15 border-primary"
+                : "bg-base-200 border-base-300"
+            }`}
+          >
+            <View className="flex-1 pr-3">
+              <Txt
+                variant="md"
+                weight="bold"
+                style={{
+                  color:
+                    profile.locationMode === "manual"
+                      ? colors.primary
+                      : colors.baseContent,
+                }}
+              >
+                {translate("location.manualOptionTitle")}
+              </Txt>
+              <Txt variant="xs" className="text-secondary mt-0.5 leading-4">
+                {translate("location.manualOptionDesc")}
+              </Txt>
+            </View>
+            {profile.locationMode === "manual" && (
+              <Ionicons
+                name="checkmark-circle"
+                size={22}
+                color={colors.primary}
+              />
+            )}
+          </TouchableOpacity>
+
+          {profile.locationMode === "manual" && (
+            <View className="gap-2.5 pt-1">
+              <Input
+                label={translate("location.manualInputLabel")}
+                placeholder={translate("location.manualInputPlaceholder")}
+                value={manualLocationDraft}
+                onChangeText={setManualLocationDraft}
+              />
+              <Button
+                label={translate("location.saveManualBtn")}
+                variant="primary"
+                isFullWidth
+                isLoading={isRefreshingLocation}
+                disabled={isRefreshingLocation}
+                onPress={() => void handleSaveManualLocation()}
+              />
+            </View>
+          )}
         </View>
       </Drawer>
 

@@ -1,16 +1,23 @@
-import { initLlama, LlamaContext } from "llama.rn";
+import {
+  getBackendDevicesInfo,
+  initLlama,
+  LlamaContext,
+  type NativeBackendDeviceInfo,
+} from "llama.rn";
 import * as Device from "expo-device";
 import {
   type LocalAiPerformanceMode,
   useModelStore,
 } from "../store/useModelStore";
+import { detectModelEngine, type ModelEngine } from "../config/models";
 import { appLog } from "../store/useLogStore";
+import { litertService } from "./litert.service";
 
 /**
- * Token flush interval in milliseconds (~12.5 flushes/sec).
- * Reduces full-message Markdown re-renders during mobile CPU inference.
+ * Token flush interval in milliseconds (~10 flushes/sec).
+ * Reduces full-message Markdown re-renders during mobile CPU/GPU inference.
  */
-const TOKEN_FLUSH_INTERVAL_MS = 80;
+const TOKEN_FLUSH_INTERVAL_MS = 100;
 
 export interface PerformancePresetConfig {
   n_ctx: number;
@@ -19,6 +26,15 @@ export interface PerformancePresetConfig {
   n_predict: number;
   n_threads: number;
   historyTurns: number;
+}
+
+export interface LocalRuntimeInfo {
+  engine: ModelEngine | null;
+  backendLabel: string;
+  gpuActive: boolean;
+  supportsVision: boolean;
+  lastTps: number | null;
+  lastTtftMs: number | null;
 }
 
 export const PERFORMANCE_PRESETS: Record<
@@ -31,7 +47,7 @@ export const PERFORMANCE_PRESETS: Record<
     n_ubatch: 128,
     n_predict: 384,
     n_threads: 4,
-    historyTurns: 4,
+    historyTurns: 6,
   },
   balanced: {
     n_ctx: 1536,
@@ -39,7 +55,7 @@ export const PERFORMANCE_PRESETS: Record<
     n_ubatch: 256,
     n_predict: 512,
     n_threads: 4,
-    historyTurns: 6,
+    historyTurns: 8,
   },
   quality: {
     n_ctx: 2048,
@@ -47,7 +63,7 @@ export const PERFORMANCE_PRESETS: Record<
     n_ubatch: 256,
     n_predict: 800,
     n_threads: 6,
-    historyTurns: 8,
+    historyTurns: 10,
   },
 };
 
@@ -56,8 +72,21 @@ export function getDeviceTotalMemoryGb(): number | null {
   return Math.round((Device.totalMemory / 1024 ** 3) * 10) / 10;
 }
 
+function classifyBackendDevices(devices: NativeBackendDeviceInfo[]) {
+  const hasGpu = devices.some(
+    (d) =>
+      d.type === "gpu" ||
+      /opencl|adreno|metal|gpu/i.test(`${d.backend} ${d.deviceName}`),
+  );
+  const htpDevice = devices.find((d) =>
+    /htp|hexagon|npu/i.test(`${d.backend} ${d.deviceName}`),
+  );
+  return { hasGpu, htpDevice };
+}
+
 class AIService {
   private context: LlamaContext | null = null;
+  private activeEngine: ModelEngine | null = null;
   private isInitializing = false;
 
   // Token batching state
@@ -67,9 +96,53 @@ class AIService {
 
   private currentModelPath: string | null = null;
   private loadedMode: LocalAiPerformanceMode | null = null;
+  private llamaLastTps: number | null = null;
+  private llamaLastTtftMs: number | null = null;
+  private llamaBackendLabel = "CPU";
 
   public get isLoaded() {
+    if (this.activeEngine === "litert") {
+      return litertService.isLoaded;
+    }
     return this.context !== null;
+  }
+
+  public get canAcceptVision() {
+    return this.activeEngine === "litert" && litertService.canAcceptVision;
+  }
+
+  public getRuntimeInfo(): LocalRuntimeInfo {
+    if (this.activeEngine === "litert" && litertService.isLoaded) {
+      const telemetry = litertService.getTelemetry();
+      return {
+        engine: "litert",
+        backendLabel: `LiteRT (${telemetry.backend.toUpperCase()})`,
+        gpuActive: telemetry.backend !== "cpu",
+        supportsVision: telemetry.supportsVision,
+        lastTps: telemetry.lastTps,
+        lastTtftMs: telemetry.lastTtftMs,
+      };
+    }
+
+    if (this.context) {
+      return {
+        engine: "llama",
+        backendLabel: this.llamaBackendLabel,
+        gpuActive: this.context.gpu,
+        supportsVision: false,
+        lastTps: this.llamaLastTps,
+        lastTtftMs: this.llamaLastTtftMs,
+      };
+    }
+
+    return {
+      engine: null,
+      backendLabel: "Not Loaded",
+      gpuActive: false,
+      supportsVision: false,
+      lastTps: null,
+      lastTtftMs: null,
+    };
   }
 
   public getHistoryTurnLimit(): number {
@@ -77,9 +150,27 @@ class AIService {
     return PERFORMANCE_PRESETS[mode].historyTurns;
   }
 
-  async loadModel(modelPath: string, modeOverride?: LocalAiPerformanceMode) {
+  async loadModel(
+    modelPath: string,
+    modeOverride?: LocalAiPerformanceMode,
+    engineOverride?: ModelEngine,
+  ) {
     const mode = modeOverride ?? useModelStore.getState().performanceMode;
+    const engine = detectModelEngine(modelPath, engineOverride);
+
+    if (engine === "litert") {
+      if (this.context) {
+        await this.releaseLlamaOnly();
+      }
+      this.activeEngine = "litert";
+      await litertService.loadModel(modelPath, mode);
+      this.currentModelPath = modelPath;
+      this.loadedMode = mode;
+      return;
+    }
+
     if (
+      this.activeEngine === "llama" &&
       this.currentModelPath === modelPath &&
       this.loadedMode === mode &&
       this.context
@@ -102,19 +193,24 @@ class AIService {
 
     try {
       this.isInitializing = true;
-      if (this.context) {
-        this.stop();
-        await this.context.release();
-        this.context = null;
-        this.currentModelPath = null;
-        this.loadedMode = null;
+      await litertService.release();
+      await this.releaseLlamaOnly();
+
+      let backendDevices: NativeBackendDeviceInfo[] = [];
+      try {
+        backendDevices = await getBackendDevicesInfo();
+      } catch {
+        // Fallback safely if device query is unavailable
       }
+      const { hasGpu, htpDevice } = classifyBackendDevices(backendDevices);
 
       appLog.info("LocalAI", `Loading GGUF (${mode} preset)`, {
         n_ctx: preset.n_ctx,
         n_batch: preset.n_batch,
         n_threads: preset.n_threads,
         deviceRamGb,
+        detectedGpu: hasGpu,
+        detectedHtp: htpDevice?.deviceName,
       });
 
       this.context = await initLlama({
@@ -122,26 +218,33 @@ class AIService {
         n_ctx: preset.n_ctx,
         // Single user app: allocate 1 sequence slot instead of default 8 (saves 8x KV cache RAM)
         n_parallel: 1,
-        n_gpu_layers: 99,
+        n_gpu_layers: hasGpu ? 99 : 0,
         n_threads: preset.n_threads,
         n_batch: preset.n_batch,
         n_ubatch: preset.n_ubatch,
-        // Quantized KV cache halves KV RAM footprint and memory bandwidth
+        // Quantized V cache helps on GPU/OpenCL; on ARM CPU-only fallback f16 avoids scalar dequant overhead
         cache_type_k: "q8_0",
-        cache_type_v: "q8_0",
-        flash_attn_type: "auto",
+        cache_type_v: hasGpu ? "q8_0" : "f16",
+        flash_attn_type: hasGpu ? "auto" : "on",
         // Keep mlock disabled so Android 8 GB devices don't trigger LMK / ZRAM thrashing
         use_mlock: false,
         use_mmap: true,
         ctx_shift: true,
       });
 
+      this.activeEngine = "llama";
       this.currentModelPath = modelPath;
       this.loadedMode = mode;
+      this.llamaLastTps = null;
+      this.llamaLastTtftMs = null;
+      this.llamaBackendLabel = this.context.gpu
+        ? "OpenCL GPU"
+        : `CPU (${preset.n_threads}T)`;
 
       appLog.info("LocalAI", `Model ready in ${Date.now() - startedAt}ms`, {
         gpu: this.context.gpu,
         reasonNoGPU: this.context.reasonNoGPU || undefined,
+        backendLabel: this.llamaBackendLabel,
       });
     } catch (error: any) {
       appLog.error(
@@ -149,6 +252,7 @@ class AIService {
         `Failed to load model: ${error?.message || "Unknown"}`,
         error,
       );
+      this.activeEngine = null;
       this.currentModelPath = null;
       this.loadedMode = null;
       throw error;
@@ -184,6 +288,17 @@ class AIService {
     if (!this.currentModelPath) return undefined;
     const path = this.currentModelPath.toLowerCase();
 
+    // Let modern architectures (Gemma 3/4, LFM2/2.5, Qwen 3/3.5, Bonsai, Phi-4) use embedded GGUF Jinja templates
+    if (
+      path.includes("gemma") ||
+      path.includes("lfm") ||
+      path.includes("bonsai") ||
+      path.includes("phi-4") ||
+      path.includes("qwen3")
+    ) {
+      return undefined;
+    }
+
     if (path.includes("tinyllama")) {
       return `{% for message in messages %}{% if message['role'] == 'user' %}{{ '<|user|>\n' + message['content'] + '</s>\n' }}{% elif message['role'] == 'system' %}{{ '<|system|>\n' + message['content'] + '</s>\n' }}{% elif message['role'] == 'assistant' %}{{ '<|assistant|>\n'  + message['content'] + '</s>\n' }}{% endif %}{% if loop.last %}{{ '<|assistant|>\n' }}{% endif %}{% endfor %}`;
     }
@@ -205,11 +320,20 @@ class AIService {
 
   private getStopTokens(): string[] {
     const path = this.currentModelPath?.toLowerCase() ?? "";
+    if (path.includes("gemma")) {
+      return ["<end_of_turn>", "<eos>"];
+    }
+    if (path.includes("lfm") || path.includes("bonsai")) {
+      return ["<|im_end|>", "<|endoftext|>"];
+    }
     if (path.includes("qwen") || path.includes("smollm")) {
-      return ["<|im_end|>", "<|im_start|>"];
+      return ["<|im_end|>", "<|im_start|>", "<|endoftext|>"];
     }
     if (path.includes("llama-3")) {
       return ["<|eot_id|>", "<|start_header_id|>"];
+    }
+    if (path.includes("phi-4")) {
+      return ["<|end|>", "<|im_end|>", "<|endoftext|>"];
     }
     if (path.includes("phi-3")) {
       return ["<|end|>", "<|user|>"];
@@ -217,21 +341,43 @@ class AIService {
     if (path.includes("tinyllama")) {
       return ["</s>", "<|user|>"];
     }
-    return ["<|im_end|>", "<|eot_id|>", "<|end|>", "</s>"];
+    return [
+      "<|im_end|>",
+      "<end_of_turn>",
+      "<|eot_id|>",
+      "<|end|>",
+      "</s>",
+      "<|endoftext|>",
+    ];
   }
 
   async generateResponse(
     messages: { role: string; content: string }[],
     onToken: (token: string) => void,
     onComplete: () => void,
-    options?: { temperature?: number },
+    options?: {
+      temperature?: number;
+      imagePath?: string;
+      sessionId?: string | null;
+    },
   ) {
+    const mode = useModelStore.getState().performanceMode;
+    const preset = PERFORMANCE_PRESETS[mode];
+
+    if (this.activeEngine === "litert" && litertService.isLoaded) {
+      await litertService.generateResponse(messages, onToken, onComplete, {
+        temperature: options?.temperature,
+        maxOutputTokens: preset.n_predict,
+        imagePath: options?.imagePath,
+        sessionId: options?.sessionId,
+      });
+      return;
+    }
+
     if (!this.context) {
       throw new Error("Model not loaded");
     }
 
-    const mode = useModelStore.getState().performanceMode;
-    const preset = PERFORMANCE_PRESETS[mode];
     const temperature = options?.temperature ?? 0.45;
 
     this.tokenBuffer = "";
@@ -265,13 +411,16 @@ class AIService {
       );
 
       if (result?.timings) {
+        this.llamaLastTps =
+          Math.round(result.timings.predicted_per_second * 10) / 10;
+        this.llamaLastTtftMs = Math.round(result.timings.prompt_ms || 0);
         appLog.info("LocalAI", "Generation complete", {
           mode,
+          backend: this.llamaBackendLabel,
           promptTokens: result.timings.prompt_n,
           promptTps: Math.round(result.timings.prompt_per_second * 10) / 10,
           predictedTokens: result.timings.predicted_n,
-          predictedTps:
-            Math.round(result.timings.predicted_per_second * 10) / 10,
+          predictedTps: this.llamaLastTps,
           cachedTokens: result.timings.cache_n,
         });
       }
@@ -290,20 +439,35 @@ class AIService {
   }
 
   stop() {
+    if (this.activeEngine === "litert") {
+      litertService.stop();
+      return;
+    }
     if (this.context) {
       this.context.stopCompletion();
     }
     this.stopFlushTimer();
   }
 
-  async release() {
+  private async releaseLlamaOnly() {
     this.stopFlushTimer();
     if (this.context) {
       await this.context.release();
       this.context = null;
       this.currentModelPath = null;
       this.loadedMode = null;
+      this.llamaLastTps = null;
+      this.llamaLastTtftMs = null;
+      this.llamaBackendLabel = "CPU";
     }
+  }
+
+  async release() {
+    await this.releaseLlamaOnly();
+    await litertService.release();
+    this.activeEngine = null;
+    this.currentModelPath = null;
+    this.loadedMode = null;
   }
 }
 
